@@ -1,16 +1,18 @@
 import {
 	api,
+	ApiError,
 	AuthExpiredError,
+	clearCache,
 	onAuthExpired,
 	OfflineError,
 	type Me,
-	type MeUpdate
+	type ProfileUpdate
 } from './api/client';
 import { isLocale, setLocalePreference } from './i18n/index.svelte';
 
 const CACHE_KEY = 'familyhub.me';
 
-export type SessionStatus = 'loading' | 'ready' | 'offline' | 'expired' | 'error';
+export type SessionStatus = 'loading' | 'ready' | 'offline' | 'expired' | 'notInvited' | 'error';
 
 function readCachedMe(): Me | null {
 	try {
@@ -21,9 +23,10 @@ function readCachedMe(): Me | null {
 	}
 }
 
-function writeCachedMe(me: Me): void {
+function writeCachedMe(me: Me | null): void {
 	try {
-		localStorage.setItem(CACHE_KEY, JSON.stringify(me));
+		if (me) localStorage.setItem(CACHE_KEY, JSON.stringify(me));
+		else localStorage.removeItem(CACHE_KEY);
 	} catch {
 		// Ignore quota or private-mode errors; the cache is only a convenience.
 	}
@@ -32,6 +35,8 @@ function writeCachedMe(me: Me): void {
 class Session {
 	me = $state<Me | null>(null);
 	status = $state<SessionStatus>('loading');
+	/** Email Access signed in with, when it has no invitation. */
+	uninvitedEmail = $state('');
 
 	constructor() {
 		onAuthExpired(() => (this.status = 'expired'));
@@ -45,15 +50,25 @@ class Session {
 			this.status = 'ready';
 		} catch (error) {
 			if (error instanceof AuthExpiredError) return;
+			if (error instanceof ApiError && error.code === 'not_invited') {
+				// A different identity than the cached one: drop everything cached for it.
+				this.me = null;
+				writeCachedMe(null);
+				clearCache();
+				this.uninvitedEmail = /(\S+@\S+)$/.exec(error.message)?.[1] ?? '';
+				this.status = 'notInvited';
+				return;
+			}
 			this.status = error instanceof OfflineError ? 'offline' : 'error';
 		}
 	}
 
-	async update(update: MeUpdate): Promise<void> {
+	async update(update: ProfileUpdate): Promise<void> {
 		this.apply(await api.updateMe(update));
 	}
 
 	private apply(me: Me): void {
+		if (this.me && this.me.id !== me.id) clearCache();
 		this.me = me;
 		writeCachedMe(me);
 		// The server-side preference wins so the language follows the user across devices.

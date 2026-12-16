@@ -4,7 +4,7 @@
 
 A self-hosted family organiser — shared calendars, lists and members across several households — built as an installable, offline-capable web app (PWA) in French and English. It runs as a single small Docker container on a NAS, behind Cloudflare Tunnel and Cloudflare Access.
 
-> **Status:** milestone 0 (foundations). Sign-in, the app shell, language switching and offline support work; calendar, lists and members come in the next milestones.
+> **Status:** milestone 1 (members). Households, cross-household groups, invitations, child profiles and shared birthdays work; calendar and lists come next.
 
 ## Features (planned for v1)
 

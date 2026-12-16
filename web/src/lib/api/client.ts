@@ -1,10 +1,23 @@
 import type { components } from './schema';
 
-export type Me = components['schemas']['Me'];
-export type MeUpdate = components['schemas']['MeUpdate'];
-export type ApiErrorBody = components['schemas']['Error'];
+type Schemas = components['schemas'];
+export type Me = Schemas['Me'];
+export type ProfileUpdate = Schemas['ProfileUpdate'];
+export type Person = Schemas['Person'];
+export type PersonSummary = Schemas['PersonSummary'];
+export type Member = Schemas['Member'];
+export type Principal = Schemas['Principal'];
+export type Household = Schemas['Household'];
+export type HouseholdSummary = Schemas['HouseholdSummary'];
+export type Group = Schemas['Group'];
+export type GroupSummary = Schemas['GroupSummary'];
+export type Invitation = Schemas['Invitation'];
+export type Role = Schemas['Role'];
+export type RelationType = Schemas['RelationType'];
+export type ApiErrorBody = Schemas['Error'];
 
 const BASE = '/api/v1';
+const CACHE_PREFIX = 'familyhub.cache:';
 
 /** Cloudflare Access session expired: the edge answered with a redirect to its login page. */
 export class AuthExpiredError extends Error {
@@ -25,6 +38,10 @@ export class ApiError extends Error {
 		readonly body: ApiErrorBody | null
 	) {
 		super(body?.message ?? `HTTP ${status}`);
+	}
+
+	get code(): string | undefined {
+		return this.body?.code;
 	}
 }
 
@@ -62,10 +79,83 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		const errorBody = (await response.json().catch(() => null)) as ApiErrorBody | null;
 		throw new ApiError(response.status, errorBody);
 	}
+	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;
+}
+
+function readCache<T>(path: string): T | undefined {
+	try {
+		const raw = localStorage.getItem(CACHE_PREFIX + path);
+		return raw ? (JSON.parse(raw) as T) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function writeCache(path: string, value: unknown): void {
+	try {
+		localStorage.setItem(CACHE_PREFIX + path, JSON.stringify(value));
+	} catch {
+		// Quota or private mode: offline reads simply won't have this entry.
+	}
+}
+
+/** GET that falls back to the last successful response when offline. */
+async function cachedGet<T>(path: string): Promise<T> {
+	try {
+		const value = await request<T>('GET', path);
+		writeCache(path, value);
+		return value;
+	} catch (error) {
+		const cached = error instanceof OfflineError ? readCache<T>(path) : undefined;
+		if (cached !== undefined) return cached;
+		throw error;
+	}
+}
+
+export function clearCache(): void {
+	try {
+		for (const key of Object.keys(localStorage)) {
+			if (key.startsWith(CACHE_PREFIX)) localStorage.removeItem(key);
+		}
+	} catch {
+		// Nothing cached.
+	}
 }
 
 export const api = {
 	getMe: () => request<Me>('GET', '/me'),
-	updateMe: (update: MeUpdate) => request<Me>('PATCH', '/me', update)
+	updateMe: (update: ProfileUpdate) => request<Me>('PATCH', '/me', update),
+
+	listHouseholds: () => cachedGet<HouseholdSummary[]>('/households'),
+	createHousehold: (name: string) => request<Household>('POST', '/households', { name }),
+	getHousehold: (id: string) => cachedGet<Household>(`/households/${id}`),
+	renameHousehold: (id: string, name: string) => request<Household>('PATCH', `/households/${id}`, { name }),
+	setMemberRole: (id: string, userId: string, role: Role) =>
+		request<Household>('PATCH', `/households/${id}/members/${userId}`, { role }),
+	removeMember: (id: string, userId: string) => request<void>('DELETE', `/households/${id}/members/${userId}`),
+	createChild: (id: string, displayName: string, birthdate: string | null) =>
+		request<Person>('POST', `/households/${id}/children`, { displayName, birthdate }),
+	invite: (id: string, email: string, role: Role, userId?: string) =>
+		request<Invitation>('POST', `/households/${id}/invitations`, { email, role, userId }),
+
+	myInvitations: () => request<Invitation[]>('GET', '/invitations'),
+	acceptInvitation: (id: string) => request<Household>('POST', `/invitations/${id}/accept`),
+	declineInvitation: (id: string) => request<void>('POST', `/invitations/${id}/decline`),
+	revokeInvitation: (id: string) => request<void>('DELETE', `/invitations/${id}`),
+
+	listGroups: () => cachedGet<GroupSummary[]>('/groups'),
+	createGroup: (name: string, memberIds: string[]) => request<Group>('POST', '/groups', { name, memberIds }),
+	getGroup: (id: string) => cachedGet<Group>(`/groups/${id}`),
+	renameGroup: (id: string, name: string) => request<Group>('PATCH', `/groups/${id}`, { name }),
+	deleteGroup: (id: string) => request<void>('DELETE', `/groups/${id}`),
+	addGroupMember: (id: string, userId: string) => request<Group>('POST', `/groups/${id}/members`, { userId }),
+	removeGroupMember: (id: string, userId: string) => request<void>('DELETE', `/groups/${id}/members/${userId}`),
+
+	listPeople: () => cachedGet<Person[]>('/people'),
+	getPerson: (id: string) => cachedGet<Person>(`/people/${id}`),
+	updatePerson: (id: string, update: ProfileUpdate) => request<Person>('PATCH', `/people/${id}`, update),
+	setRelation: (id: string, type: RelationType) => request<Person>('PUT', `/people/${id}/relation`, { type }),
+	clearRelation: (id: string) => request<void>('DELETE', `/people/${id}/relation`),
+	addGuardian: (id: string, userId: string) => request<Person>('POST', `/people/${id}/guardians`, { userId })
 };

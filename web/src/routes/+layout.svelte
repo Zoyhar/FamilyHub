@@ -33,7 +33,14 @@
 	</header>
 	<StatusBanner />
 	<main>
-		{@render children()}
+		{#if session.status === 'notInvited'}
+			<section class="card not-invited">
+				<h1>{t('notInvited.title')}</h1>
+				<p>{t('notInvited.text', { email: session.uninvitedEmail })}</p>
+			</section>
+		{:else}
+			{@render children()}
+		{/if}
 	</main>
 </div>
 <BottomNav />
@@ -68,6 +75,21 @@
 		width: 40px;
 		height: 40px;
 		border-radius: 50%;
+		color: var(--text-muted);
+	}
+
+	.not-invited {
+		display: grid;
+		gap: 8px;
+		padding: var(--space);
+	}
+
+	.not-invited h1 {
+		font-size: 20px;
+	}
+
+	.not-invited p {
+		margin: 0;
 		color: var(--text-muted);
 	}
 

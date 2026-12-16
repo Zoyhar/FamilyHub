@@ -4,7 +4,7 @@
 
 Un organisateur familial auto-hébergé — agendas, listes et membres partagés entre plusieurs foyers — sous forme d’application web installable (PWA), utilisable hors ligne, en français et en anglais. Elle tourne dans un seul petit conteneur Docker sur un NAS, derrière Cloudflare Tunnel et Cloudflare Access.
 
-> **État :** jalon 0 (fondations). La connexion, la coquille de l’application, le choix de la langue et le mode hors ligne fonctionnent ; agenda, listes et membres arrivent aux jalons suivants.
+> **État :** jalon 1 (membres). Foyers, groupes entre foyers, invitations, profils enfants et anniversaires partagés fonctionnent ; agenda et listes arrivent ensuite.
 
 ## Fonctionnalités prévues (v1)
 

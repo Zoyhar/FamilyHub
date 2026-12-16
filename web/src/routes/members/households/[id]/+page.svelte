@@ -1,0 +1,323 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { api, type Household, type Member, type Role } from '#lib/api/client.js';
+	import { messageFor } from '#lib/errors.js';
+	import { t } from '#lib/i18n/index.svelte.js';
+	import { session } from '#lib/session.svelte.js';
+	import PersonRow from '#lib/components/PersonRow.svelte';
+
+	const id = $derived(page.params.id ?? '');
+	let hh = $state<Household | null>(null);
+	let error = $state('');
+	let actionError = $state('');
+	let openMember = $state<string | null>(null);
+
+	let renaming = $state(false);
+	let newName = $state('');
+
+	let inviteEmail = $state('');
+	let inviteRole = $state<Role>('member');
+	let inviteResult = $state<{ email: string; message: string } | null>(null);
+	let copied = $state(false);
+
+	let childName = $state('');
+	let childBirthdate = $state('');
+	let addingChild = $state(false);
+
+	const isAdmin = $derived(hh?.myRole === 'admin');
+
+	async function load() {
+		try {
+			hh = await api.getHousehold(id);
+			error = '';
+		} catch (e) {
+			error = messageFor(e);
+		}
+	}
+
+	$effect(() => {
+		if (id) load();
+	});
+
+	async function run(action: () => Promise<unknown>) {
+		actionError = '';
+		try {
+			await action();
+			await load();
+			return true;
+		} catch (e) {
+			actionError = messageFor(e);
+			return false;
+		}
+	}
+
+	async function rename(event: SubmitEvent) {
+		event.preventDefault();
+		if (await run(() => api.renameHousehold(id, newName))) renaming = false;
+	}
+
+	function setRole(m: Member, role: Role) {
+		openMember = null;
+		run(() => api.setMemberRole(id, m.person.id, role));
+	}
+
+	function remove(m: Member) {
+		if (!hh || !confirm(t('household.confirmRemove', { name: m.person.displayName, household: hh.name }))) return;
+		openMember = null;
+		run(() => api.removeMember(id, m.person.id));
+	}
+
+	async function leave() {
+		if (!hh || !session.me || !confirm(t('household.confirmLeave', { household: hh.name }))) return;
+		actionError = '';
+		try {
+			await api.removeMember(id, session.me.id);
+			await goto('/members');
+		} catch (e) {
+			actionError = messageFor(e);
+		}
+	}
+
+	async function invite(event: SubmitEvent) {
+		event.preventDefault();
+		const email = inviteEmail.trim();
+		if (await run(() => api.invite(id, email, inviteRole))) {
+			inviteResult = { email, message: t('household.inviteMessage', { url: location.origin }) };
+			inviteEmail = '';
+			copied = false;
+		}
+	}
+
+	async function copyInvite() {
+		if (!inviteResult) return;
+		await navigator.clipboard.writeText(inviteResult.message).catch(() => undefined);
+		copied = true;
+	}
+
+	async function addChild(event: SubmitEvent) {
+		event.preventDefault();
+		if (await run(() => api.createChild(id, childName, childBirthdate || null))) {
+			childName = '';
+			childBirthdate = '';
+			addingChild = false;
+		}
+	}
+</script>
+
+<a class="back" href="/members">‹ {t('members.title')}</a>
+
+{#if error}<p class="error">{error}</p>{/if}
+
+{#if hh}
+	{#if renaming}
+		<form class="card form" onsubmit={rename}>
+			<label class="field">
+				{t('household.rename')}
+				<input bind:value={newName} maxlength="60" required />
+			</label>
+			<div class="actions">
+				<button class="button" type="submit">{t('common.save')}</button>
+				<button class="button secondary" type="button" onclick={() => (renaming = false)}>{t('common.cancel')}</button>
+			</div>
+		</form>
+	{:else}
+		<div class="title-row">
+			<h1 class="page-title">{hh.name}</h1>
+			{#if isAdmin}
+				<button class="button secondary small" onclick={() => ((newName = hh?.name ?? ''), (renaming = true))}>
+					{t('household.rename')}
+				</button>
+			{/if}
+		</div>
+	{/if}
+
+	{#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
+
+	<section class="section">
+		<ul class="card list">
+			{#each hh.members as m (m.person.id)}
+				<li>
+					<PersonRow
+						id={m.person.id}
+						name={m.person.displayName}
+						suffix={m.person.id === session.me?.id ? t('common.you') : ''}
+						subtitle={m.person.kind === 'managed' ? t('kind.managed') : ''}
+						href={m.person.id === session.me?.id ? '/settings' : `/members/people/${m.person.id}`}
+					>
+						{#snippet trailing()}
+							{#if m.role === 'admin'}<span class="badge accent">{t('role.admin')}</span>{/if}
+							{#if isAdmin && m.person.id !== session.me?.id}
+								<button
+									class="more"
+									aria-label="{m.person.displayName}: actions"
+									aria-expanded={openMember === m.person.id}
+									onclick={() => (openMember = openMember === m.person.id ? null : m.person.id)}>⋯</button
+								>
+							{/if}
+						{/snippet}
+					</PersonRow>
+					{#if openMember === m.person.id}
+						<div class="member-actions">
+							{#if m.person.kind === 'full'}
+								{#if m.role === 'admin'}
+									<button class="button secondary small" onclick={() => setRole(m, 'member')}>{t('household.makeMember')}</button>
+								{:else}
+									<button class="button secondary small" onclick={() => setRole(m, 'admin')}>{t('household.makeAdmin')}</button>
+								{/if}
+							{/if}
+							<button class="button danger small" onclick={() => remove(m)}>{t('household.remove')}</button>
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</section>
+
+	{#if isAdmin}
+		{#if hh.invitations.length > 0}
+			<section class="section">
+				<h2 class="section-title">{t('household.pending')}</h2>
+				<ul class="card list">
+					{#each hh.invitations as inv (inv.id)}
+						<li class="pending">
+							<span>
+								<strong>{inv.email}</strong>
+								<span class="hint">
+									{inv.targetUser ? inv.targetUser.displayName : t(`role.${inv.role}`)}
+								</span>
+							</span>
+							<button
+								class="button danger small"
+								aria-label="{t('household.revoke')}: {inv.email}"
+								onclick={() => run(() => api.revokeInvitation(inv.id))}>{t('common.cancel')}</button
+							>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
+		<section class="section">
+			<h2 class="section-title">{t('household.invite')}</h2>
+			<form class="card form" onsubmit={invite}>
+				<label class="field">
+					{t('household.inviteEmail')}
+					<input type="email" bind:value={inviteEmail} autocomplete="off" required />
+				</label>
+				<label class="field">
+					{t('household.inviteRole')}
+					<select bind:value={inviteRole}>
+						<option value="member">{t('role.member')}</option>
+						<option value="admin">{t('role.admin')}</option>
+					</select>
+				</label>
+				<div class="actions"><button class="button" type="submit">{t('household.inviteSend')}</button></div>
+				{#if inviteResult}
+					<div class="invite-result" role="status">
+						<p>{t('household.inviteCreated', { email: inviteResult.email })}</p>
+						<code>{inviteResult.message}</code>
+						<button class="button secondary small" type="button" onclick={copyInvite}>
+							{copied ? t('household.inviteCopied') : t('household.inviteCopy')}
+						</button>
+					</div>
+				{/if}
+			</form>
+		</section>
+
+		<section class="section">
+			<h2 class="section-title">
+				{t('household.addChild')}
+				{#if !addingChild}<button class="link" onclick={() => (addingChild = true)}>+</button>{/if}
+			</h2>
+			{#if addingChild}
+				<form class="card form" onsubmit={addChild}>
+					<p class="hint">{t('household.addChildHint')}</p>
+					<label class="field">
+						{t('household.childName')}
+						<input bind:value={childName} maxlength="80" required />
+					</label>
+					<label class="field">
+						{t('profile.birthdate')}
+						<input type="date" bind:value={childBirthdate} />
+					</label>
+					<div class="actions">
+						<button class="button" type="submit">{t('common.create')}</button>
+						<button class="button secondary" type="button" onclick={() => (addingChild = false)}>{t('common.cancel')}</button>
+					</div>
+				</form>
+			{:else}
+				<p class="hint">{t('household.addChildHint')}</p>
+			{/if}
+		</section>
+	{/if}
+
+	<div class="actions leave"><button class="button danger" onclick={leave}>{t('household.leave')}</button></div>
+{/if}
+
+<style>
+	.title-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.more {
+		width: 36px;
+		height: 36px;
+		border-radius: 50%;
+		border: 0;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 20px;
+		line-height: 1;
+	}
+
+	.member-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		padding: 0 var(--space) 12px 68px;
+	}
+
+	.pending {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px var(--space);
+	}
+
+	.pending > span {
+		flex: 1;
+		display: grid;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.invite-result {
+		display: grid;
+		gap: 8px;
+		justify-items: start;
+		padding: 12px;
+		border-radius: var(--radius-small);
+		background: var(--surface-muted);
+		font-size: 14px;
+	}
+
+	.invite-result p {
+		margin: 0;
+	}
+
+	.invite-result code {
+		font-family: inherit;
+		color: var(--text-muted);
+		overflow-wrap: anywhere;
+	}
+
+	.leave {
+		justify-content: center;
+		padding: 8px 0;
+	}
+</style>

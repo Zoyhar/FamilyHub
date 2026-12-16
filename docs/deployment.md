@@ -54,6 +54,13 @@ Open `https://hub.thelen-family.be`, sign in, then:
 - **iPhone/iPad (Safari):** Share → *Add to Home Screen*. Required for notifications later.
 - **Android (Chrome):** menu → *Install app*.
 
+## 5. First sign-in and inviting people
+
+- **The first person to sign in** becomes the first user of the instance and is asked to create a household. Sign in yourself before inviting anyone.
+- **Everyone else needs an invitation.** A household admin invites an email address from the household page (Members → household → *Invite someone*). That email must **also** be allowed by your Cloudflare Access policy, otherwise Access stops them before they reach FamilyHub. Then send them the app link.
+- When they sign in, their account is created and the invitation accepted automatically. People who already have an account see the invitation on their home screen and choose to join.
+- **Children** without an email get a *child profile* (household page → *Add a child profile*). Later, a guardian can give them their own account from the child's page: the invitation goes to the child's new email address and the profile, with everything attached to it, becomes theirs on first sign-in.
+
 ## Updating
 
 ```sh
