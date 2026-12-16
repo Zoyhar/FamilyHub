@@ -34,14 +34,16 @@ If a `cloudflared` container already runs on the NAS for other services, you can
 mkdir -p /volume1/docker/familyhub && cd /volume1/docker/familyhub
 curl -O https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/docker-compose.yml
 curl -o .env https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/.env.example
-mkdir data
-id   # note your uid/gid and put them in PUID/PGID in .env
+mkdir data   # create it yourself: if Docker creates it, it is owned by root
+id           # note your uid and gid and put them in PUID/PGID in .env (on UGREEN the gid is often 10, not 1000)
 # edit .env
 docker compose up -d
 docker compose logs -f familyhub
 ```
 
 On UGREEN NAS you can also paste the compose file into **Docker → Project → Create**, with the same `.env` values.
+
+**Reusing an existing cloudflared container:** drop the `cloudflared` service and `CF_TUNNEL_TOKEN`, attach `familyhub` to the Docker network your `cloudflared` already uses (declared as `external: true`), and point the tunnel's public hostname to `http://familyhub:8080`. Port 8080 is inside the container only and doesn't clash with other containers, since nothing is published on the NAS.
 
 The `data` folder holds `familyhub.db` (SQLite). Include it in your NAS backups; stopping the container is not required, but back up the `-wal` file alongside it.
 
@@ -66,4 +68,5 @@ Database migrations run automatically at start-up. Pin `FAMILYHUB_TAG` to a vers
 |---|---|
 | `401 unauthenticated` on `/api/v1/me` | `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN` doesn't match the Access application, or the request didn't go through Access. |
 | App won't install / manifest error in console | The hostname is not covered by the Access application, or a proxy strips cookies on `/manifest.webmanifest`. |
-| Container restarts with "permission denied" on `/data` | `PUID`/`PGID` don't own the `data` folder. |
+| `open database: … unable to open database file (14)` or "permission denied" on `/data` | The `user:` of the container doesn't own the `data` folder. Run `sudo chown -R "$(id -u):$(id -g)" data` and set `PUID`/`PGID` (or `user:`) to the same values. |
+| `manifest unknown` when pulling | The tag doesn't exist yet. `latest` and version tags come from GitHub releases; `edge` follows `main`. |
