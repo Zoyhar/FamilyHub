@@ -11,6 +11,10 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 (native compiler) is not supported by svelte-check yet.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       web:
         patterns: ["*"]
@@ -22,3 +26,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Node majors are moved by hand to each new Active LTS.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
