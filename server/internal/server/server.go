@@ -43,8 +43,7 @@ func New(o Options) http.Handler {
 	strict := api.NewStrictHandlerWithOptions(api.NewServer(o.Store, o.Version), nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: writeErr,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			o.Logger.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "err", err)
-			writeError(w, http.StatusInternalServerError, "internal", "internal error")
+			writeDomainError(o.Logger, w, r, err)
 		},
 	})
 
@@ -77,7 +76,11 @@ func authenticate(o Options, next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "a valid Cloudflare Access identity is required")
 			return
 		}
-		user, err := o.Store.EnsureUser(r.Context(), identity.Email)
+		user, err := o.Store.SignIn(r.Context(), identity.Email)
+		if errors.Is(err, store.ErrNotInvited) {
+			writeError(w, http.StatusForbidden, "not_invited", "no invitation found for "+identity.Email)
+			return
+		}
 		if err != nil {
 			o.Logger.ErrorContext(r.Context(), "load user", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal", "internal error")
@@ -153,6 +156,27 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 			slog.Duration("duration", time.Since(start)),
 		)
 	})
+}
+
+// writeDomainError maps store and API errors to HTTP statuses; anything unknown is a 500.
+func writeDomainError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
+	var conflictErr *store.ConflictError
+	var invalidErr *store.InvalidError
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	case errors.Is(err, store.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", "not allowed")
+	case errors.Is(err, api.ErrUnauthenticated):
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "a valid Cloudflare Access identity is required")
+	case errors.As(err, &conflictErr):
+		writeError(w, http.StatusConflict, conflictErr.Code, conflictErr.Message)
+	case errors.As(err, &invalidErr):
+		writeError(w, http.StatusBadRequest, "invalid_request", invalidErr.Message)
+	default:
+		logger.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "internal error")
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

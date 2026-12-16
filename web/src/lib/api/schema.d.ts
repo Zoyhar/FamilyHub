@@ -487,12 +487,8 @@ export interface components {
             email: string;
             household: components["schemas"]["Ref"];
             role: components["schemas"]["Role"];
-            /** @description Child profile handed over by this invitation, if any. */
-            targetUser: {
-                id: string;
-                displayName: string;
-                kind: components["schemas"]["PersonKind"];
-            } | null;
+            /** @description Child profile handed over by this invitation; absent for a plain invitation. */
+            targetUser?: components["schemas"]["PersonSummary"];
             invitedBy: components["schemas"]["PersonSummary"];
             /** Format: date-time */
             createdAt: string;

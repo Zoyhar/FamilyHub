@@ -27,11 +27,11 @@ func TestLoadCloudflareAccess(t *testing.T) {
 
 func TestNormalizeTeamDomain(t *testing.T) {
 	for in, want := range map[string]string{
-		"thelen":                                 "https://thelen.cloudflareaccess.com",
-		"thelen.cloudflareaccess.com":            "https://thelen.cloudflareaccess.com",
-		"https://thelen.cloudflareaccess.com/":   "https://thelen.cloudflareaccess.com",
-		"https://login.thelen-family.be":         "https://login.thelen-family.be",
-		"":                                       "",
+		"thelen":                               "https://thelen.cloudflareaccess.com",
+		"thelen.cloudflareaccess.com":          "https://thelen.cloudflareaccess.com",
+		"https://thelen.cloudflareaccess.com/": "https://thelen.cloudflareaccess.com",
+		"https://login.thelen-family.be":       "https://login.thelen-family.be",
+		"":                                     "",
 	} {
 		if got := normalizeTeamDomain(in); got != want {
 			t.Errorf("normalizeTeamDomain(%q) = %q, want %q", in, got, want)

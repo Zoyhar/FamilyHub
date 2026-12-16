@@ -831,7 +831,7 @@ components:
 
     Invitation:
       type: object
-      required: [id, email, household, role, targetUser, invitedBy, createdAt]
+      required: [id, email, household, role, invitedBy, createdAt]
       properties:
         id:
           type: string
@@ -842,17 +842,9 @@ components:
         role:
           $ref: "#/components/schemas/Role"
         targetUser:
-          description: Child profile handed over by this invitation, if any.
-          type: object
-          nullable: true
-          required: [id, displayName, kind]
-          properties:
-            id:
-              type: string
-            displayName:
-              type: string
-            kind:
-              $ref: "#/components/schemas/PersonKind"
+          description: Child profile handed over by this invitation; absent for a plain invitation.
+          allOf:
+            - $ref: "#/components/schemas/PersonSummary"
         invitedBy:
           $ref: "#/components/schemas/PersonSummary"
         createdAt:
