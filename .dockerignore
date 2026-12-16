@@ -1,0 +1,9 @@
+**/node_modules
+**/.svelte-kit
+web/build
+server/internal/webui/dist/*
+!server/internal/webui/dist/.gitkeep
+data
+.git
+.github
+*.md

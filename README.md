@@ -1,0 +1,71 @@
+# FamilyHub
+
+*[Version française](README.fr.md)*
+
+A self-hosted family organiser — shared calendars, lists and members across several households — built as an installable, offline-capable web app (PWA) in French and English. It runs as a single small Docker container on a NAS, behind Cloudflare Tunnel and Cloudflare Access.
+
+> **Status:** milestone 0 (foundations). Sign-in, the app shell, language switching and offline support work; calendar, lists and members come in the next milestones.
+
+## Features (planned for v1)
+
+- **Members** — several households, cross-household groups, invitation-only access, managed profiles for children, shared birthdays with reminders.
+- **Calendar** — shared and personal calendars, recurring events, participants, per-event visibility, Google Maps locations, per-person reminders, photos and comments.
+- **Lists** — to-dos, shopping lists and gift lists (reservations hidden from the recipient), with the same visibility, photos and comments.
+- **Offline first** — the app opens and shows the last known data without network; changes sync when back online.
+
+## Architecture
+
+| Part | Technology |
+|---|---|
+| Server | Go, SQLite (pure Go driver), single static binary |
+| Web app | SvelteKit (Svelte 5) SPA, embedded in the binary |
+| API contract | [`api/openapi.yaml`](api/openapi.yaml), code generated for both sides |
+| Identity | Cloudflare Access (JWT verified on every request) |
+| Image | Distroless, `linux/amd64` + `linux/arm64`, published to GHCR |
+
+```
+browser/PWA ──► Cloudflare Access ──► Cloudflare Tunnel ──► familyhub container ──► /data/familyhub.db
+```
+
+## Deploy
+
+See **[docs/deployment.md](docs/deployment.md)** for the full Cloudflare and NAS setup. In short:
+
+```sh
+mkdir familyhub && cd familyhub
+curl -O https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/.env.example
+# fill in .env, then
+docker compose up -d
+```
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `FAMILYHUB_AUTH_MODE` | `cf-access` | `cf-access`, or `dev` for local development only |
+| `FAMILYHUB_CF_ACCESS_TEAM_DOMAIN` | — | Access team domain, e.g. `myteam` or `myteam.cloudflareaccess.com` |
+| `FAMILYHUB_CF_ACCESS_AUD` | — | Application Audience (AUD) tag of the Access application |
+| `FAMILYHUB_DATA_DIR` | `/data` | Where the SQLite database lives |
+| `FAMILYHUB_LISTEN_ADDR` | `:8080` | HTTP listen address |
+| `FAMILYHUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `FAMILYHUB_LOG_FORMAT` | `json` | `json` or `text` |
+| `FAMILYHUB_DEV_USER_EMAIL` | — | Identity used in `dev` mode |
+
+## Develop
+
+Requirements: Go 1.26+, Node 22+, pnpm 10.
+
+```sh
+cd web && pnpm install && cd ..
+make dev-server   # API on :8080, dev identity dev@example.com (DEV_EMAIL=... to change)
+make dev-web      # web app on http://localhost:5173, proxies /api to :8080
+```
+
+Other targets: `make generate` (after editing `api/openapi.yaml`), `make test`, `make check`, `make build` (binary in `bin/` with the web app embedded), `make docker`.
+
+In dev mode, add the header `X-Dev-User: someone@example.com` to act as another user.
+
+## License
+
+[MIT](LICENSE)
