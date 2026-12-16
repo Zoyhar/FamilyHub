@@ -19,7 +19,7 @@ Le guide complet (Cloudflare et NAS) est dans **[docs/deployment.md](docs/deploy
 
 ## Développement
 
-Prérequis : Go 1.24+, Node 22+, pnpm 10. Voir la section *Develop* du [README anglais](README.md#develop).
+Prérequis : Go 1.26+, Node 22+, pnpm 10. Voir la section *Develop* du [README anglais](README.md#develop).
 
 ## Licence
 
