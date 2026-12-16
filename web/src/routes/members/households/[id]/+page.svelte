@@ -5,7 +5,10 @@
 	import { messageFor } from '#lib/errors.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
+	import Icon from '#lib/components/Icon.svelte';
 	import PersonRow from '#lib/components/PersonRow.svelte';
+	import ShareMessage from '#lib/components/ShareMessage.svelte';
+	import { shareOrCopy } from '#lib/share.js';
 
 	const id = $derived(page.params.id ?? '');
 	let hh = $state<Household | null>(null);
@@ -18,8 +21,7 @@
 
 	let inviteEmail = $state('');
 	let inviteRole = $state<Role>('member');
-	let inviteResult = $state<{ email: string; message: string } | null>(null);
-	let copied = $state(false);
+	let createdFor = $state('');
 
 	let childName = $state('');
 	let childBirthdate = $state('');
@@ -83,17 +85,12 @@
 		event.preventDefault();
 		const email = inviteEmail.trim();
 		if (await run(() => api.invite(id, email, inviteRole))) {
-			inviteResult = { email, message: t('household.inviteMessage', { url: location.origin }) };
+			createdFor = email;
 			inviteEmail = '';
-			copied = false;
 		}
 	}
 
-	async function copyInvite() {
-		if (!inviteResult) return;
-		await navigator.clipboard.writeText(inviteResult.message).catch(() => undefined);
-		copied = true;
-	}
+	const inviteMessage = $derived(t('household.inviteMessage', { household: hh?.name ?? '', url: location.origin }));
 
 	async function addChild(event: SubmitEvent) {
 		event.preventDefault();
@@ -188,6 +185,13 @@
 								</span>
 							</span>
 							<button
+								class="icon-button"
+								aria-label={t('household.shareInvite', { email: inv.email })}
+								onclick={() => shareOrCopy(inviteMessage, 'FamilyHub')}
+							>
+								<Icon name="share" size={20} />
+							</button>
+							<button
 								class="button danger small"
 								aria-label="{t('household.revoke')}: {inv.email}"
 								onclick={() => run(() => api.revokeInvitation(inv.id))}>{t('common.cancel')}</button
@@ -213,14 +217,8 @@
 					</select>
 				</label>
 				<div class="actions"><button class="button" type="submit">{t('household.inviteSend')}</button></div>
-				{#if inviteResult}
-					<div class="invite-result" role="status">
-						<p>{t('household.inviteCreated', { email: inviteResult.email })}</p>
-						<code>{inviteResult.message}</code>
-						<button class="button secondary small" type="button" onclick={copyInvite}>
-							{copied ? t('household.inviteCopied') : t('household.inviteCopy')}
-						</button>
-					</div>
+				{#if createdFor}
+					<ShareMessage intro={t('household.inviteCreated', { email: createdFor })} message={inviteMessage} />
 				{/if}
 			</form>
 		</section>
@@ -293,27 +291,23 @@
 		flex: 1;
 		display: grid;
 		min-width: 0;
-		overflow-wrap: anywhere;
 	}
 
-	.invite-result {
+	.pending strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.icon-button {
 		display: grid;
-		gap: 8px;
-		justify-items: start;
-		padding: 12px;
-		border-radius: var(--radius-small);
-		background: var(--surface-muted);
-		font-size: 14px;
-	}
-
-	.invite-result p {
-		margin: 0;
-	}
-
-	.invite-result code {
-		font-family: inherit;
-		color: var(--text-muted);
-		overflow-wrap: anywhere;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--accent);
 	}
 
 	.leave {
