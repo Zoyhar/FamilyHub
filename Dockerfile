@@ -4,8 +4,9 @@
 # so multi-arch images build without emulation.
 FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /src/web
-RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml web/.npmrc ./
+# Node 25+ no longer bundles corepack: install the pnpm version pinned in package.json.
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 RUN pnpm install --frozen-lockfile
 COPY api /src/api
 COPY web ./
