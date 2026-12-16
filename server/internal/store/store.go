@@ -22,8 +22,6 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-var ErrNotFound = errors.New("not found")
-
 // timeLayout is fixed-width so TEXT timestamps sort chronologically.
 const timeLayout = "2006-01-02T15:04:05.000Z"
 

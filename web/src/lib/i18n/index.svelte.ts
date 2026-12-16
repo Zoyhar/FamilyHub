@@ -54,6 +54,22 @@ export function t(key: MessageKey, params?: Params): string {
 	return format(catalogs[i18n.locale][key] ?? catalogs[FALLBACK][key] ?? key, params);
 }
 
+type PluralBase = {
+	[K in MessageKey]: K extends `${infer Base}.one` ? Base : never;
+}[MessageKey];
+
+/** Plural message: picks `${base}.one` or `${base}.other` for count, which is also passed as {count}. */
+export function tp(base: PluralBase, count: number, params?: Params): string {
+	const rule = new Intl.PluralRules(i18n.locale).select(count) === 'one' ? 'one' : 'other';
+	return t(`${base}.${rule}` as MessageKey, { count, ...params });
+}
+
+/** Message for an API error code, falling back to a generic message. */
+export function errorMessage(code: string | undefined): string {
+	const key = `error.${code}`;
+	return key in catalogs[i18n.locale] ? t(key as MessageKey) : t('status.error');
+}
+
 export function setLocalePreference(preference: Locale | null): void {
 	i18n.preference = preference;
 	try {

@@ -17,53 +17,60 @@ func openTest(t *testing.T) *Store {
 	return s
 }
 
-func TestEnsureUserIsIdempotentAndCaseInsensitive(t *testing.T) {
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func TestFirstUserBootstrapsAndOthersNeedInvitation(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 
-	a, err := s.EnsureUser(ctx, "Thomas.Thelen@Example.com")
-	if err != nil {
-		t.Fatal(err)
+	first := must[User](t)(s.SignIn(ctx, "Thomas.Thelen@Example.com"))
+	again := must[User](t)(s.SignIn(ctx, "thomas.thelen@example.com "))
+	if first.ID != again.ID || first.Email != "thomas.thelen@example.com" || first.DisplayName != "Thomas Thelen" || first.Kind != KindFull {
+		t.Fatalf("unexpected users: %+v / %+v", first, again)
 	}
-	b, err := s.EnsureUser(ctx, "thomas.thelen@example.com ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.ID != b.ID {
-		t.Fatalf("expected same user, got %s and %s", a.ID, b.ID)
-	}
-	if a.Email != "thomas.thelen@example.com" || a.DisplayName != "Thomas Thelen" || a.Locale != nil {
-		t.Fatalf("unexpected user: %+v", a)
+	if _, err := s.SignIn(ctx, "stranger@example.com"); !errors.Is(err, ErrNotInvited) {
+		t.Fatalf("stranger: err = %v, want ErrNotInvited", err)
 	}
 }
 
 func TestUpdateProfile(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	u, _ := s.EnsureUser(ctx, "anna@example.com")
+	u := must[User](t)(s.SignIn(ctx, "anna@example.com"))
 
 	fr, name := "fr", "  Anna T.  "
-	u, err := s.UpdateProfile(ctx, u.ID, ProfileUpdate{DisplayName: &name, Locale: &fr, SetLocale: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	u = must[User](t)(s.UpdateProfile(ctx, u.ID, ProfileUpdate{DisplayName: &name, Locale: &fr, SetLocale: true}))
 	if u.DisplayName != "Anna T." || u.Locale == nil || *u.Locale != "fr" {
 		t.Fatalf("update not applied: %+v", u)
 	}
 
-	// Leaving SetLocale false keeps the locale; setting it with nil clears it.
-	u, _ = s.UpdateProfile(ctx, u.ID, ProfileUpdate{})
+	u = must[User](t)(s.UpdateProfile(ctx, u.ID, ProfileUpdate{}))
 	if u.Locale == nil || u.DisplayName != "Anna T." {
 		t.Fatalf("empty update changed fields: %+v", u)
 	}
-	u, _ = s.UpdateProfile(ctx, u.ID, ProfileUpdate{SetLocale: true})
+	u = must[User](t)(s.UpdateProfile(ctx, u.ID, ProfileUpdate{SetLocale: true}))
 	if u.Locale != nil {
 		t.Fatalf("locale not cleared: %+v", u)
 	}
 
-	bad := "de"
-	if _, err := s.UpdateProfile(ctx, u.ID, ProfileUpdate{Locale: &bad, SetLocale: true}); err == nil {
-		t.Fatal("expected CHECK constraint failure for unsupported locale")
+	for name, upd := range map[string]ProfileUpdate{
+		"locale":          {Locale: ptr("de"), SetLocale: true},
+		"empty name":      {DisplayName: ptr("  ")},
+		"bad birthdate":   {Birthdate: ptr("31/12/1990"), SetBirthdate: true},
+		"future birthday": {Birthdate: ptr("2999-01-01"), SetBirthdate: true},
+	} {
+		var inv *InvalidError
+		if _, err := s.UpdateProfile(ctx, u.ID, upd); !errors.As(err, &inv) {
+			t.Errorf("%s: err = %v, want InvalidError", name, err)
+		}
 	}
 }
 
@@ -87,13 +94,15 @@ func TestMigrationsAreReentrant(t *testing.T) {
 
 func TestDisplayNameFromEmail(t *testing.T) {
 	for in, want := range map[string]string{
-		"jean-luc.thelen@x.be":   "Jean-Luc Thelen",
-		"marie_dupont+fh@x.be":   "Marie Dupont",
-		"élodie@x.be":            "Élodie",
-		"@x.be":                  "@x.be",
+		"jean-luc.thelen@x.be": "Jean-Luc Thelen",
+		"marie_dupont+fh@x.be": "Marie Dupont",
+		"élodie@x.be":          "Élodie",
+		"@x.be":                "@x.be",
 	} {
 		if got := displayNameFromEmail(in); got != want {
 			t.Errorf("displayNameFromEmail(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

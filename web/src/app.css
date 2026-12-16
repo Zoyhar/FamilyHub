@@ -113,3 +113,137 @@ h3 {
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
+
+.page-title {
+	font-size: 24px;
+	letter-spacing: -0.01em;
+}
+
+.section {
+	display: grid;
+	gap: 8px;
+}
+
+.section-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 8px 2px 0;
+	font-size: 13px;
+	font-weight: 650;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+}
+
+.section-title .link {
+	text-transform: none;
+	letter-spacing: 0;
+	font-size: 14px;
+	color: var(--accent);
+	background: none;
+	border: 0;
+	padding: 0;
+	text-decoration: none;
+	font-weight: 600;
+}
+
+.list {
+	display: grid;
+	padding: 0;
+	margin: 0;
+	list-style: none;
+	overflow: hidden;
+}
+
+.list > * + * {
+	border-top: 1px solid var(--border);
+}
+
+.form {
+	display: grid;
+	gap: 12px;
+	padding: var(--space);
+}
+
+.field {
+	display: grid;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 550;
+}
+
+.field input,
+.field select {
+	font: inherit;
+	font-weight: 400;
+	min-height: 44px;
+	padding: 0 12px;
+	border-radius: var(--radius-small);
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+}
+
+.field input:focus,
+.field select:focus {
+	outline: 2px solid var(--accent);
+	outline-offset: -1px;
+}
+
+.hint {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: 13px;
+	font-weight: 400;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.error {
+	margin: 0;
+	color: var(--accent);
+	font-size: 14px;
+}
+
+.badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--surface-muted);
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.badge.accent {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.button.danger {
+	background: transparent;
+	color: var(--accent);
+	border-color: var(--border);
+}
+
+.button.small {
+	min-height: 32px;
+	padding: 0 12px;
+	font-size: 14px;
+}
+
+.back {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--text-muted);
+	text-decoration: none;
+	font-size: 14px;
+}

@@ -4,18 +4,29 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/id"
 )
 
+const (
+	KindFull    = "full"
+	KindManaged = "managed"
+
+	maxNameLength = 80
+)
+
 type User struct {
 	ID          string
-	Email       string
+	Kind        string
+	Email       string // empty for managed profiles
 	DisplayName string
 	Locale      *string
+	Birthdate   *string // YYYY-MM-DD
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -26,24 +37,33 @@ type ProfileUpdate struct {
 	// Locale is applied when SetLocale is true; a nil Locale then clears the preference.
 	Locale    *string
 	SetLocale bool
+	// Birthdate is applied when SetBirthdate is true; nil clears it.
+	Birthdate    *string
+	SetBirthdate bool
+	// BirthdateAudience replaces who can see the birthdate when non-nil.
+	BirthdateAudience *[]Principal
 }
 
-const userColumns = `id, email, display_name, locale, created_at, updated_at`
+const userColumns = `id, kind, email, display_name, locale, birthdate, created_at, updated_at`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var (
-		u                    User
-		locale               sql.NullString
-		createdAt, updatedAt string
+		u                        User
+		email, locale, birthdate sql.NullString
+		createdAt, updatedAt     string
 	)
-	if err := row.Scan(&u.ID, &u.Email, &u.DisplayName, &locale, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Kind, &email, &u.DisplayName, &locale, &birthdate, &createdAt, &updatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		return User{}, err
 	}
+	u.Email = email.String
 	if locale.Valid {
 		u.Locale = &locale.String
+	}
+	if birthdate.Valid {
+		u.Birthdate = &birthdate.String
 	}
 	var err error
 	if u.CreatedAt, err = parseTime(createdAt); err != nil {
@@ -55,43 +75,211 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	return u, nil
 }
 
-func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(s.db.QueryRowContext(ctx,
-		`SELECT `+userColumns+` FROM users WHERE email = ?`, normalizeEmail(email)))
+func userByID(ctx context.Context, q querier, id string) (User, error) {
+	return scanUser(q.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
 }
 
-// EnsureUser returns the user with this email, creating it on first sight.
-// TODO(M1): only create users that hold a pending invitation.
-func (s *Store) EnsureUser(ctx context.Context, email string) (User, error) {
+func userByEmail(ctx context.Context, q querier, email string) (User, error) {
+	return scanUser(q.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, normalizeEmail(email)))
+}
+
+func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
+	return userByEmail(ctx, s.db, email)
+}
+
+func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
+	return userByID(ctx, s.db, id)
+}
+
+// SignIn resolves a verified email to a user. Unknown emails get in only through a pending
+// invitation (all of which are then accepted), or as the very first user of the instance.
+// An invitation that targets a child profile hands that profile over to the email.
+func (s *Store) SignIn(ctx context.Context, email string) (User, error) {
 	email = normalizeEmail(email)
+	var user User
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		u, err := userByEmail(ctx, tx, email)
+		if err == nil {
+			user = u
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+
+		first, err := exists(ctx, tx, `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM users)`)
+		if err != nil {
+			return err
+		}
+		if first {
+			user, err = s.createFullUser(ctx, tx, email)
+			return err
+		}
+
+		invites, err := pendingInvitationsFor(ctx, tx, email)
+		if err != nil {
+			return err
+		}
+		if len(invites) == 0 {
+			return ErrNotInvited
+		}
+
+		userID := ""
+		for _, inv := range invites {
+			if inv.targetUserID != "" {
+				userID = inv.targetUserID
+				break
+			}
+		}
+		now := s.now().Format(timeLayout)
+		if userID != "" {
+			res, err := tx.ExecContext(ctx,
+				`UPDATE users SET kind = 'full', email = ?, updated_at = ? WHERE id = ? AND kind = 'managed'`,
+				email, now, userID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return fmt.Errorf("invitation targets profile %s which is no longer a child profile", userID)
+			}
+			// From now on the person manages their own profile.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM guardians WHERE child_id = ?`, userID); err != nil {
+				return err
+			}
+		} else {
+			created, err := s.createFullUser(ctx, tx, email)
+			if err != nil {
+				return err
+			}
+			userID = created.ID
+		}
+
+		for _, inv := range invites {
+			if err := s.joinHousehold(ctx, tx, inv.householdID, userID, inv.role); err != nil {
+				return err
+			}
+			if err := s.setInvitationStatus(ctx, tx, inv.id, "accepted"); err != nil {
+				return err
+			}
+		}
+		user, err = userByID(ctx, tx, userID)
+		return err
+	})
+	return user, err
+}
+
+func (s *Store) createFullUser(ctx context.Context, q querier, email string) (User, error) {
 	now := s.now().Format(timeLayout)
-	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO users (id, email, display_name, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (email) DO NOTHING`,
-		id.New(), email, displayNameFromEmail(email), now, now); err != nil {
+	uid := id.New()
+	if _, err := q.ExecContext(ctx,
+		`INSERT INTO users (id, kind, email, display_name, created_at, updated_at) VALUES (?, 'full', ?, ?, ?, ?)`,
+		uid, email, displayNameFromEmail(email), now, now); err != nil {
 		return User{}, err
 	}
-	return s.UserByEmail(ctx, email)
+	return userByID(ctx, q, uid)
 }
 
+// UpdateProfile changes the current user's own profile.
 func (s *Store) UpdateProfile(ctx context.Context, userID string, upd ProfileUpdate) (User, error) {
-	var locale sql.NullString
-	if upd.Locale != nil {
-		locale = sql.NullString{String: *upd.Locale, Valid: true}
-	}
+	var user User
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := userByID(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := s.applyProfileUpdate(ctx, tx, userID, userID, upd); err != nil {
+			return err
+		}
+		var err error
+		user, err = userByID(ctx, tx, userID)
+		return err
+	})
+	return user, err
+}
+
+// applyProfileUpdate writes upd to target; actor is who validates audience members.
+func (s *Store) applyProfileUpdate(ctx context.Context, tx *sql.Tx, actor, target string, upd ProfileUpdate) error {
 	var displayName sql.NullString
 	if upd.DisplayName != nil {
-		displayName = sql.NullString{String: strings.TrimSpace(*upd.DisplayName), Valid: true}
+		name, err := cleanName(*upd.DisplayName, maxNameLength)
+		if err != nil {
+			return err
+		}
+		displayName = sql.NullString{String: name, Valid: true}
 	}
-	return scanUser(s.db.QueryRowContext(ctx,
+
+	var locale sql.NullString
+	if upd.SetLocale && upd.Locale != nil {
+		if *upd.Locale != "fr" && *upd.Locale != "en" {
+			return invalid("locale must be fr, en or null")
+		}
+		locale = sql.NullString{String: *upd.Locale, Valid: true}
+	}
+
+	var birthdate sql.NullString
+	if upd.SetBirthdate && upd.Birthdate != nil {
+		d, err := time.Parse("2006-01-02", *upd.Birthdate)
+		if err != nil {
+			return invalid("birthdate must be YYYY-MM-DD")
+		}
+		if d.After(s.now()) || d.Year() < 1900 {
+			return invalid("birthdate is out of range")
+		}
+		birthdate = sql.NullString{String: *upd.Birthdate, Valid: true}
+	}
+
+	hadBirthdate, err := exists(ctx, tx, `SELECT 1 FROM users WHERE id = ? AND birthdate IS NOT NULL`, target)
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET
 			display_name = COALESCE(?, display_name),
 			locale = CASE WHEN ? THEN ? ELSE locale END,
+			birthdate = CASE WHEN ? THEN ? ELSE birthdate END,
 			updated_at = ?
-		 WHERE id = ?
-		 RETURNING `+userColumns,
-		displayName, upd.SetLocale, locale, s.now().Format(timeLayout), userID))
+		 WHERE id = ?`,
+		displayName, upd.SetLocale, locale, upd.SetBirthdate, birthdate, s.now().Format(timeLayout), target); err != nil {
+		return err
+	}
+
+	switch {
+	case upd.BirthdateAudience != nil:
+		return s.setAudience(ctx, tx, actor, objectBirthdate, target, *upd.BirthdateAudience)
+	case birthdate.Valid && !hadBirthdate:
+		// A first birthdate is shared with the person's households by default.
+		return s.defaultBirthdateAudience(ctx, tx, target)
+	}
+	return nil
+}
+
+func (s *Store) defaultBirthdateAudience(ctx context.Context, tx *sql.Tx, userID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT household_id FROM memberships WHERE user_id = ?`, userID)
+	if err != nil {
+		return err
+	}
+	var principals []Principal
+	for rows.Next() {
+		var hh string
+		if err := rows.Scan(&hh); err != nil {
+			rows.Close()
+			return err
+		}
+		principals = append(principals, Principal{Type: PrincipalHousehold, ID: hh})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return writeAudience(ctx, tx, objectBirthdate, userID, principals)
+}
+
+func cleanName(name string, max int) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > max {
+		return "", invalid(fmt.Sprintf("name must be 1 to %d characters", max))
+	}
+	return name, nil
 }
 
 func normalizeEmail(email string) string {

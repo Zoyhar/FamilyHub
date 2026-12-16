@@ -1,13 +1,14 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: MIT
 servers:
   - url: /api/v1
 security:
   - cfAccess: []
+
 paths:
   /healthz:
     get:
@@ -21,10 +22,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+
   /me:
     get:
       operationId: getMe
-      summary: Current user, provisioned on first authenticated request.
+      summary: Current user.
       responses:
         "200":
           description: Current user.
@@ -42,7 +44,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/MeUpdate"
+              $ref: "#/components/schemas/ProfileUpdate"
       responses:
         "200":
           description: Updated user.
@@ -54,6 +56,453 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+
+  /households:
+    get:
+      operationId: listHouseholds
+      summary: Households the current user belongs to.
+      responses:
+        "200":
+          description: Households.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HouseholdSummary"
+    post:
+      operationId: createHousehold
+      summary: Create a household; the creator becomes its admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HouseholdInput"
+      responses:
+        "201":
+          description: Created household.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Household"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /households/{householdId}:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+    get:
+      operationId: getHousehold
+      responses:
+        "200":
+          description: Household with members; pending invitations for admins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Household"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateHousehold
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HouseholdInput"
+      responses:
+        "200":
+          description: Updated household.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Household"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /households/{householdId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      operationId: updateMember
+      summary: Change a member's role (admins only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberUpdate"
+      responses:
+        "200":
+          description: Updated household.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Household"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: removeMember
+      summary: Remove a member (admins), or leave the household (self).
+      responses:
+        "204":
+          description: Removed.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /households/{householdId}/children:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+    post:
+      operationId: createManagedProfile
+      summary: Add a child profile without email or login; the creator becomes its guardian.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManagedProfileInput"
+      responses:
+        "201":
+          description: Created profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /households/{householdId}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+    post:
+      operationId: createInvitation
+      summary: Invite an email address; with userId, hands that child profile over to the email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationInput"
+      responses:
+        "201":
+          description: Created invitation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /invitations:
+    get:
+      operationId: listMyInvitations
+      summary: Pending invitations addressed to the current user's email.
+      responses:
+        "200":
+          description: Invitations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Invitation"
+
+  /invitations/{invitationId}:
+    parameters:
+      - $ref: "#/components/parameters/InvitationId"
+    delete:
+      operationId: revokeInvitation
+      summary: Cancel a pending invitation (household admins).
+      responses:
+        "204":
+          description: Revoked.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /invitations/{invitationId}/accept:
+    parameters:
+      - $ref: "#/components/parameters/InvitationId"
+    post:
+      operationId: acceptInvitation
+      responses:
+        "200":
+          description: Joined household.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Household"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /invitations/{invitationId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/InvitationId"
+    post:
+      operationId: declineInvitation
+      responses:
+        "204":
+          description: Declined.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /groups:
+    get:
+      operationId: listGroups
+      summary: Groups the current user belongs to.
+      responses:
+        "200":
+          description: Groups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GroupSummary"
+    post:
+      operationId: createGroup
+      summary: Create a group across households; the creator becomes its admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupInput"
+      responses:
+        "201":
+          description: Created group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /groups/{groupId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: getGroup
+      responses:
+        "200":
+          description: Group with members.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupUpdate"
+      responses:
+        "200":
+          description: Updated group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteGroup
+      responses:
+        "204":
+          description: Deleted.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /groups/{groupId}/members:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: addGroupMember
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserRef"
+      responses:
+        "200":
+          description: Updated group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /groups/{groupId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/UserId"
+    delete:
+      operationId: removeGroupMember
+      summary: Remove a member (group admins), or leave the group (self).
+      responses:
+        "204":
+          description: Removed.
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /people:
+    get:
+      operationId: listPeople
+      summary: Everyone sharing a household or group with the current user.
+      responses:
+        "200":
+          description: People.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Person"
+
+  /people/{personId}:
+    parameters:
+      - $ref: "#/components/parameters/PersonId"
+    get:
+      operationId: getPerson
+      responses:
+        "200":
+          description: Person.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updatePerson
+      summary: Edit a child profile (guardians only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdate"
+      responses:
+        "200":
+          description: Updated person.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /people/{personId}/relation:
+    parameters:
+      - $ref: "#/components/parameters/PersonId"
+    put:
+      operationId: setRelation
+      summary: Set what this person is to the current user (display only, mirrored for them).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelationInput"
+      responses:
+        "200":
+          description: Updated person.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: clearRelation
+      responses:
+        "204":
+          description: Cleared.
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /people/{personId}/guardians:
+    parameters:
+      - $ref: "#/components/parameters/PersonId"
+    post:
+      operationId: addGuardian
+      summary: Add a guardian to a child profile (existing guardians only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserRef"
+      responses:
+        "200":
+          description: Updated person.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     cfAccess:
@@ -61,6 +510,39 @@ components:
       in: header
       name: Cf-Access-Jwt-Assertion
       description: JWT injected by Cloudflare Access in front of the application.
+
+  parameters:
+    HouseholdId:
+      name: householdId
+      in: path
+      required: true
+      schema:
+        type: string
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema:
+        type: string
+    PersonId:
+      name: personId
+      in: path
+      required: true
+      schema:
+        type: string
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+
   responses:
     Unauthorized:
       description: Missing or invalid identity.
@@ -74,6 +556,25 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Not allowed for the current user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Does not exist or is not visible to the current user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Conflicts with the current state; the code names the rule.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
   schemas:
     Health:
       type: object
@@ -84,9 +585,49 @@ components:
           enum: [ok]
         version:
           type: string
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+    Role:
+      type: string
+      enum: [admin, member]
+
+    PersonKind:
+      type: string
+      enum: [full, managed]
+      description: managed = child profile without login, run by guardians.
+
+    RelationType:
+      type: string
+      enum: [partner, parent, child, sibling, grandparent, grandchild, family, friend]
+      description: What the person is to the current user (parent = "my parent").
+
+    Principal:
+      type: object
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          enum: [user, household, group]
+        id:
+          type: string
+
+    Audience:
+      type: array
+      description: Who can see something. Empty means only the person (and guardians).
+      items:
+        $ref: "#/components/schemas/Principal"
+
     Me:
       type: object
-      required: [id, email, displayName, locale, createdAt]
+      required: [id, email, displayName, locale, birthdate, birthdateAudience, createdAt]
       properties:
         id:
           type: string
@@ -100,11 +641,19 @@ components:
           enum: [fr, en]
           nullable: true
           description: Preferred UI language; null means "follow the device".
+        birthdate:
+          type: string
+          nullable: true
+          description: YYYY-MM-DD.
+        birthdateAudience:
+          $ref: "#/components/schemas/Audience"
         createdAt:
           type: string
           format: date-time
-    MeUpdate:
+
+    ProfileUpdate:
       type: object
+      description: Absent fields are unchanged; null clears.
       properties:
         displayName:
           type: string
@@ -114,11 +663,240 @@ components:
           type: string
           enum: [fr, en]
           nullable: true
-    Error:
+        birthdate:
+          type: string
+          nullable: true
+          description: YYYY-MM-DD.
+        birthdateAudience:
+          $ref: "#/components/schemas/Audience"
+
+    PersonSummary:
       type: object
-      required: [code, message]
+      required: [id, displayName, kind]
       properties:
-        code:
+        id:
           type: string
-        message:
+        displayName:
           type: string
+        kind:
+          $ref: "#/components/schemas/PersonKind"
+
+    Person:
+      type: object
+      required: [id, displayName, kind, email, birthdate, birthdateAudience, relation, guardians, households, groups, canEdit]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        kind:
+          $ref: "#/components/schemas/PersonKind"
+        email:
+          type: string
+          nullable: true
+        birthdate:
+          type: string
+          nullable: true
+          description: YYYY-MM-DD; null when unknown or not shared with the current user.
+        birthdateAudience:
+          $ref: "#/components/schemas/Audience"
+        relation:
+          type: string
+          enum: [partner, parent, child, sibling, grandparent, grandchild, family, friend]
+          nullable: true
+          description: What this person is to the current user.
+        guardians:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonSummary"
+        households:
+          type: array
+          description: Households shared with the current user.
+          items:
+            $ref: "#/components/schemas/Ref"
+        groups:
+          type: array
+          description: Groups shared with the current user.
+          items:
+            $ref: "#/components/schemas/Ref"
+        canEdit:
+          type: boolean
+          description: True for guardians of a child profile.
+
+    Ref:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+
+    UserRef:
+      type: object
+      required: [userId]
+      properties:
+        userId:
+          type: string
+
+    RelationInput:
+      type: object
+      required: [type]
+      properties:
+        type:
+          $ref: "#/components/schemas/RelationType"
+
+    HouseholdInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+
+    HouseholdSummary:
+      type: object
+      required: [id, name, myRole, memberCount]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        myRole:
+          $ref: "#/components/schemas/Role"
+        memberCount:
+          type: integer
+
+    Member:
+      type: object
+      required: [person, role]
+      properties:
+        person:
+          $ref: "#/components/schemas/PersonSummary"
+        role:
+          $ref: "#/components/schemas/Role"
+
+    Household:
+      type: object
+      required: [id, name, myRole, members, invitations]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        myRole:
+          $ref: "#/components/schemas/Role"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"
+        invitations:
+          type: array
+          description: Pending invitations; empty for non-admins.
+          items:
+            $ref: "#/components/schemas/Invitation"
+
+    MemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+
+    ManagedProfileInput:
+      type: object
+      required: [displayName]
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        birthdate:
+          type: string
+          nullable: true
+          description: YYYY-MM-DD.
+
+    InvitationInput:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        userId:
+          type: string
+          description: Child profile in this household to hand over to this email.
+
+    Invitation:
+      type: object
+      required: [id, email, household, role, invitedBy, createdAt]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        household:
+          $ref: "#/components/schemas/Ref"
+        role:
+          $ref: "#/components/schemas/Role"
+        targetUser:
+          description: Child profile handed over by this invitation; absent for a plain invitation.
+          allOf:
+            - $ref: "#/components/schemas/PersonSummary"
+        invitedBy:
+          $ref: "#/components/schemas/PersonSummary"
+        createdAt:
+          type: string
+          format: date-time
+
+    GroupInput:
+      type: object
+      required: [name, memberIds]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        memberIds:
+          type: array
+          items:
+            type: string
+
+    GroupUpdate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+
+    GroupSummary:
+      type: object
+      required: [id, name, myRole, memberCount]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        myRole:
+          $ref: "#/components/schemas/Role"
+        memberCount:
+          type: integer
+
+    Group:
+      type: object
+      required: [id, name, myRole, members]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        myRole:
+          $ref: "#/components/schemas/Role"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"

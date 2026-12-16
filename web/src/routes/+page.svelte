@@ -1,8 +1,13 @@
 <script lang="ts">
-	import { i18n, t, type MessageKey } from '#lib/i18n/index.svelte.js';
+	import { goto } from '$app/navigation';
+	import { api, type HouseholdSummary, type Invitation, type Person } from '#lib/api/client.js';
+	import { formatDayMonth, nextBirthday } from '#lib/birthdays.js';
+	import { messageFor } from '#lib/errors.js';
+	import { i18n, t, tp, type MessageKey } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
+	import PersonRow from '#lib/components/PersonRow.svelte';
 
 	const modules: { href: string; icon: IconName; title: MessageKey; description: MessageKey; color: string }[] = [
 		{ href: '/calendar', icon: 'calendar', title: 'nav.calendar', description: 'module.calendar.description', color: 'var(--calendar)' },
@@ -13,11 +18,64 @@
 	const now = new Date();
 	const hour = now.getHours();
 	const greetingKey: MessageKey =
-		hour >= 5 && hour < 12 ? 'greeting.morning' : hour < 18 && hour >= 12 ? 'greeting.afternoon' : 'greeting.evening';
+		hour >= 5 && hour < 12 ? 'greeting.morning' : hour >= 12 && hour < 18 ? 'greeting.afternoon' : 'greeting.evening';
 
 	const firstName = $derived(session.me?.displayName.split(' ')[0] ?? '');
 	const today = $derived(
 		new Intl.DateTimeFormat(i18n.locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(now)
+	);
+
+	let invitations = $state<Invitation[]>([]);
+	let households = $state<HouseholdSummary[] | null>(null);
+	let people = $state<Person[]>([]);
+	let error = $state('');
+	let householdName = $state('');
+
+	async function load() {
+		const [inv, hh, pp] = await Promise.allSettled([api.myInvitations(), api.listHouseholds(), api.listPeople()]);
+		if (inv.status === 'fulfilled') invitations = inv.value;
+		if (hh.status === 'fulfilled') households = hh.value;
+		if (pp.status === 'fulfilled') people = pp.value;
+	}
+
+	$effect(() => {
+		if (session.me) load();
+	});
+
+	async function respond(inv: Invitation, accept: boolean) {
+		error = '';
+		try {
+			if (accept) {
+				await api.acceptInvitation(inv.id);
+				await goto(`/members/households/${inv.household.id}`);
+			} else {
+				await api.declineInvitation(inv.id);
+				await load();
+			}
+		} catch (e) {
+			error = messageFor(e);
+		}
+	}
+
+	async function createHousehold(event: SubmitEvent) {
+		event.preventDefault();
+		error = '';
+		try {
+			const hh = await api.createHousehold(householdName);
+			await goto(`/members/households/${hh.id}`);
+		} catch (e) {
+			error = messageFor(e);
+		}
+	}
+
+	const birthdays = $derived(
+		people
+			.flatMap((p) => {
+				const next = p.birthdate ? nextBirthday(p.birthdate) : null;
+				return next && next.inDays <= 30 ? [{ person: p, next }] : [];
+			})
+			.sort((a, b) => a.next.inDays - b.next.inDays)
+			.slice(0, 3)
 	);
 </script>
 
@@ -27,7 +85,55 @@
 	<p class="tagline">{t('app.tagline')}</p>
 </section>
 
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+{#each invitations as inv (inv.id)}
+	<aside class="card invite">
+		<p>{t('invitations.banner', { name: inv.invitedBy.displayName, household: inv.household.name })}</p>
+		<div class="actions">
+			<button class="button" onclick={() => respond(inv, true)}>{t('invitations.accept')}</button>
+			<button class="button secondary" onclick={() => respond(inv, false)}>{t('invitations.decline')}</button>
+		</div>
+	</aside>
+{/each}
+
+{#if households && households.length === 0 && invitations.length === 0}
+	<form class="card onboarding" onsubmit={createHousehold}>
+		<h2>{t('onboarding.title')}</h2>
+		<p class="hint">{t('onboarding.text')}</p>
+		<label class="field">
+			<span class="visually-hidden">{t('members.newHousehold')}</span>
+			<input bind:value={householdName} placeholder={t('household.namePlaceholder')} maxlength="60" required />
+		</label>
+		<div class="actions"><button class="button" type="submit">{t('common.create')}</button></div>
+	</form>
+{/if}
+
 <InstallHint />
+
+{#if birthdays.length > 0}
+	<section class="section">
+		<h2 class="section-title">{t('members.upcomingBirthdays')}</h2>
+		<ul class="card list">
+			{#each birthdays as b (b.person.id)}
+				<li>
+					<PersonRow
+						id={b.person.id}
+						name={b.person.displayName}
+						subtitle="{formatDayMonth(b.next.date, i18n.locale)} · {tp('person.age', b.next.turns)}"
+						href="/members/people/{b.person.id}"
+					>
+						{#snippet trailing()}
+							<span class="badge" class:accent={b.next.inDays <= 7}>
+								{b.next.inDays === 0 ? t('members.birthdayToday') : tp('members.birthdayIn', b.next.inDays)}
+							</span>
+						{/snippet}
+					</PersonRow>
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/if}
 
 <section class="modules">
 	{#each modules as module (module.href)}
@@ -65,6 +171,28 @@
 	.tagline {
 		margin: 6px 0 0;
 		color: var(--text-muted);
+	}
+
+	.invite,
+	.onboarding {
+		display: grid;
+		gap: 10px;
+		padding: var(--space);
+	}
+
+	.invite {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+
+	.invite p,
+	.onboarding h2 {
+		margin: 0;
+		font-weight: 600;
+	}
+
+	.onboarding h2 {
+		font-size: 18px;
 	}
 
 	.modules {

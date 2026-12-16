@@ -83,30 +83,78 @@ func TestMeLifecycle(t *testing.T) {
 	if status != http.StatusOK || body["email"] != "anna.thelen@example.com" || body["displayName"] != "Anna Thelen" {
 		t.Fatalf("GET: status %d body %v", status, body)
 	}
-	if v, present := body["locale"]; !present || v != nil {
-		t.Fatalf("locale should be present and null: %v", body)
+	for _, field := range []string{"locale", "birthdate"} {
+		if v, present := body[field]; !present || v != nil {
+			t.Fatalf("%s should be present and null: %v", field, body)
+		}
 	}
 	id := body["id"]
 
-	status, body = do(t, http.MethodPatch, me, `{"locale":"fr","displayName":" Anna "}`, nil)
-	if status != http.StatusOK || body["locale"] != "fr" || body["displayName"] != "Anna" || body["id"] != id {
+	status, body = do(t, http.MethodPatch, me, `{"locale":"fr","displayName":" Anna ","birthdate":"1990-04-01"}`, nil)
+	if status != http.StatusOK || body["locale"] != "fr" || body["displayName"] != "Anna" || body["id"] != id || body["birthdate"] != "1990-04-01" {
 		t.Fatalf("PATCH: status %d body %v", status, body)
 	}
 
 	status, body = do(t, http.MethodPatch, me, `{"displayName":"Anna T."}`, nil)
-	if status != http.StatusOK || body["locale"] != "fr" {
-		t.Fatalf("omitted locale must stay unchanged: status %d body %v", status, body)
+	if status != http.StatusOK || body["locale"] != "fr" || body["birthdate"] != "1990-04-01" {
+		t.Fatalf("omitted fields must stay unchanged: status %d body %v", status, body)
 	}
 
-	status, body = do(t, http.MethodPatch, me, `{"locale":null}`, nil)
-	if status != http.StatusOK || body["locale"] != nil {
-		t.Fatalf("null locale must clear it: status %d body %v", status, body)
+	status, body = do(t, http.MethodPatch, me, `{"locale":null,"birthdate":null}`, nil)
+	if status != http.StatusOK || body["locale"] != nil || body["birthdate"] != nil {
+		t.Fatalf("null must clear: status %d body %v", status, body)
+	}
+}
+
+func TestInvitationGate(t *testing.T) {
+	srv := newTestServer(t, auth.Dev{Email: "alice@example.com"})
+	api := srv.URL + "/api/v1"
+	asKid := map[string]string{auth.HeaderDevUser: "kid@example.com"}
+
+	// The first user bootstraps the instance; anyone else needs an invitation.
+	if status, _ := do(t, http.MethodGet, api+"/me", "", nil); status != http.StatusOK {
+		t.Fatalf("first user: status %d", status)
+	}
+	if status, body := do(t, http.MethodGet, api+"/me", "", asKid); status != http.StatusForbidden || body["code"] != "not_invited" {
+		t.Fatalf("uninvited: status %d body %v", status, body)
 	}
 
-	// A second user gets a separate account.
-	status, body = do(t, http.MethodGet, me, "", map[string]string{auth.HeaderDevUser: "kid@example.com"})
-	if status != http.StatusOK || body["id"] == id {
-		t.Fatalf("second user: status %d body %v", status, body)
+	status, body := do(t, http.MethodPost, api+"/households", `{"name":"Thelen"}`, nil)
+	if status != http.StatusCreated || body["myRole"] != "admin" {
+		t.Fatalf("create household: status %d body %v", status, body)
+	}
+	hh := body["id"].(string)
+
+	status, body = do(t, http.MethodPost, api+"/households/"+hh+"/invitations", `{"email":"Kid@Example.com","role":"member"}`, nil)
+	if status != http.StatusCreated || body["email"] != "kid@example.com" {
+		t.Fatalf("invite: status %d body %v", status, body)
+	}
+	if _, present := body["targetUser"]; present {
+		t.Fatalf("plain invitation should have no targetUser: %v", body)
+	}
+
+	if status, body = do(t, http.MethodGet, api+"/households", "", asKid); status != http.StatusOK {
+		t.Fatalf("invited kid: status %d body %v", status, body)
+	}
+	if status, body = do(t, http.MethodGet, api+"/households/"+hh, "", asKid); status != http.StatusOK || body["myRole"] != "member" {
+		t.Fatalf("kid reading household: status %d body %v", status, body)
+	}
+
+	// Domain errors map to statuses with stable codes.
+	if status, body = do(t, http.MethodPatch, api+"/households/"+hh, `{"name":"Mine"}`, asKid); status != http.StatusForbidden || body["code"] != "forbidden" {
+		t.Fatalf("member renaming: status %d body %v", status, body)
+	}
+	if status, body = do(t, http.MethodGet, api+"/households/nope", "", nil); status != http.StatusNotFound || body["code"] != "not_found" {
+		t.Fatalf("unknown household: status %d body %v", status, body)
+	}
+	if status, body = do(t, http.MethodPost, api+"/households/"+hh+"/invitations", `{"email":"kid@example.com","role":"member"}`, nil); status != http.StatusConflict || body["code"] != "already_member" {
+		t.Fatalf("inviting a member: status %d body %v", status, body)
+	}
+	if status, body = do(t, http.MethodPost, api+"/households", `{"name":"  "}`, nil); status != http.StatusBadRequest || body["code"] != "invalid_request" {
+		t.Fatalf("blank name: status %d body %v", status, body)
+	}
+	if status, body = do(t, http.MethodDelete, api+"/households/"+hh+"/members/nobody", "", nil); status != http.StatusNotFound {
+		t.Fatalf("removing an unknown member: status %d body %v", status, body)
 	}
 }
 

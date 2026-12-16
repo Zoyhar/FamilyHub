@@ -9,11 +9,11 @@ import (
 )
 
 var files = fstest.MapFS{
-	"index.html":                     {Data: []byte("<html>shell</html>")},
-	"service-worker.js":              {Data: []byte("sw")},
-	"manifest.webmanifest":           {Data: []byte("{}")},
-	"_app/immutable/entry/app.js":    {Data: []byte("app")},
-	"icons/icon-192.png":             {Data: []byte("png")},
+	"index.html":                  {Data: []byte("<html>shell</html>")},
+	"service-worker.js":           {Data: []byte("sw")},
+	"manifest.webmanifest":        {Data: []byte("{}")},
+	"_app/immutable/entry/app.js": {Data: []byte("app")},
+	"icons/icon-192.png":          {Data: []byte("png")},
 }
 
 func get(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
