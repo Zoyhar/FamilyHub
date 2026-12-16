@@ -274,14 +274,8 @@ type Invitation struct {
 	InvitedBy PersonSummary `json:"invitedBy"`
 	Role      Role          `json:"role"`
 
-	// TargetUser Child profile handed over by this invitation, if any.
-	TargetUser nullable.Nullable[struct {
-		DisplayName string `json:"displayName"`
-		Id          string `json:"id"`
-
-		// Kind managed = child profile without login, run by guardians.
-		Kind PersonKind `json:"kind"`
-	}] `json:"targetUser"`
+	// TargetUser Child profile handed over by this invitation; absent for a plain invitation.
+	TargetUser *PersonSummary `json:"targetUser,omitempty"`
 }
 
 // InvitationInput defines model for InvitationInput.
