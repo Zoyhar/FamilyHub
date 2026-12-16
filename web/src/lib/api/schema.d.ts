@@ -51,7 +51,6 @@ export interface components {
         Me: {
             /** @description UUIDv7. */
             id: string;
-            /** Format: email */
             email: string;
             displayName: string;
             /**
