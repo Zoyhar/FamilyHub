@@ -1,0 +1,30 @@
+# FamilyHub behind Cloudflare Tunnel + Access. See docs/deployment.md.
+# Copy this file and deploy/.env.example next to each other, fill in .env, then `docker compose up -d`.
+services:
+  familyhub:
+    image: ghcr.io/zoyhar/familyhub:${FAMILYHUB_TAG:-latest}
+    restart: unless-stopped
+    # Must own the ./data folder on the NAS (see `id` on the NAS for your user's IDs).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      FAMILYHUB_CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:?set CF_ACCESS_TEAM_DOMAIN in .env}
+      FAMILYHUB_CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD in .env}
+      FAMILYHUB_LOG_LEVEL: ${FAMILYHUB_LOG_LEVEL:-info}
+      TZ: ${TZ:-Europe/Brussels}
+    volumes:
+      - ./data:/data
+    # No published port: only cloudflared reaches the app, on the private network below.
+    networks:
+      - familyhub
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:?set CF_TUNNEL_TOKEN in .env}
+    networks:
+      - familyhub
+
+networks:
+  familyhub: {}

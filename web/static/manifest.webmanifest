@@ -1,0 +1,22 @@
+{
+	"id": "/",
+	"name": "FamilyHub",
+	"short_name": "FamilyHub",
+	"description": "Calendar, lists and family in one place",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#f7f3ee",
+	"theme_color": "#f7f3ee",
+	"icons": [
+		{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{ "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	],
+	"shortcuts": [
+		{ "name": "Calendar", "url": "/calendar", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+		{ "name": "Lists", "url": "/lists", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+		{ "name": "Members", "url": "/members", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+	]
+}

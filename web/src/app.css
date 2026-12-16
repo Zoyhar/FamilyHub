@@ -1,0 +1,115 @@
+:root {
+	--bg: #f7f3ee;
+	--surface: #ffffff;
+	--surface-muted: #efe9e1;
+	--text: #2a2622;
+	--text-muted: #6f675f;
+	--border: #e3dbd1;
+	--accent: #c4553a;
+	--accent-contrast: #ffffff;
+	--accent-soft: #f6e1da;
+	--calendar: #3f7d6e;
+	--lists: #c4553a;
+	--members: #5c6bb0;
+	--warning-bg: #fff4d6;
+	--warning-text: #6b4e00;
+	--radius: 14px;
+	--radius-small: 10px;
+	--shadow: 0 1px 2px rgb(42 38 34 / 6%), 0 4px 16px rgb(42 38 34 / 6%);
+	--nav-height: 64px;
+	--space: 16px;
+	--font:
+		system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+	color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #1c1a18;
+		--surface: #262320;
+		--surface-muted: #302c28;
+		--text: #f1ece6;
+		--text-muted: #b0a79d;
+		--border: #3a3531;
+		--accent: #e07a5f;
+		--accent-contrast: #1c1a18;
+		--accent-soft: #3d2a24;
+		--calendar: #6fb3a2;
+		--lists: #e07a5f;
+		--members: #93a0e0;
+		--warning-bg: #3d3420;
+		--warning-text: #f2d48a;
+		--shadow: none;
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font);
+	font-size: 16px;
+	line-height: 1.45;
+	-webkit-font-smoothing: antialiased;
+	-webkit-tap-highlight-color: transparent;
+}
+
+a {
+	color: inherit;
+}
+
+button {
+	font: inherit;
+	cursor: pointer;
+}
+
+h1,
+h2,
+h3 {
+	line-height: 1.2;
+	margin: 0;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 40px;
+	padding: 0 16px;
+	border-radius: 999px;
+	border: 1px solid transparent;
+	background: var(--accent);
+	color: var(--accent-contrast);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.button.secondary {
+	background: transparent;
+	border-color: var(--border);
+	color: var(--text);
+}
+
+.card {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow);
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}

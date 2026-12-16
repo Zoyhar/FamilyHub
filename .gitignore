@@ -1,0 +1,7 @@
+/bin/
+/data/
+server/internal/webui/dist/*
+!server/internal/webui/dist/.gitkeep
+deploy/.env
+deploy/data/
+.DS_Store

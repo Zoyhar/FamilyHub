@@ -1,0 +1,69 @@
+# Deployment: NAS + Cloudflare Tunnel + Cloudflare Access
+
+FamilyHub never opens a port on your router. Cloudflare Tunnel carries traffic from Cloudflare to the container, and Cloudflare Access decides who gets in. The app then verifies the identity token Access attaches to every request, so even a request that reached the container another way (e.g. from your LAN) is rejected without it.
+
+## 1. Cloudflare Access: who can sign in
+
+In the Cloudflare dashboard → **Zero Trust**:
+
+1. **Settings → Authentication → Login methods**
+   - Add **Google** (needs a Google OAuth client; the dashboard links the guide).
+   - Keep **One-time PIN** enabled as backup (code sent by email).
+   - Each person must use the same email address with both methods: FamilyHub identifies users by email.
+2. **Access → Applications → Add an application → Self-hosted**
+   - Application domain: e.g. `hub.thelen-family.be`.
+   - Session duration: a long one (e.g. **1 month**) so the installed app rarely asks to sign in again.
+   - Identity providers: Google and One-time PIN.
+   - Policy: **Allow**, include **Emails** — list the invited family members (or an Access group).
+3. Open the application's **Overview** tab and copy the **Application Audience (AUD) Tag** → `CF_ACCESS_AUD`.
+4. Your team domain (Settings → Custom pages, e.g. `myteam.cloudflareaccess.com`) → `CF_ACCESS_TEAM_DOMAIN`.
+
+The free Zero Trust plan covers up to 50 users. Children's managed profiles (coming in milestone 1) don't sign in and don't count.
+
+## 2. Cloudflare Tunnel: how traffic reaches the NAS
+
+1. **Networks → Tunnels → Create a tunnel → Cloudflared**, name it (e.g. `nas`).
+2. Copy the token from the install command (the long string after `--token`) → `CF_TUNNEL_TOKEN`.
+3. **Public hostname**: `hub.thelen-family.be` → service `HTTP` → `familyhub:8080`.
+
+If a `cloudflared` container already runs on the NAS for other services, you can reuse it instead: remove the `cloudflared` service from the compose file, attach the `familyhub` service to that tunnel's Docker network, and point the public hostname to `familyhub:8080`.
+
+## 3. Run on the NAS (UGREEN, Synology, any Docker host)
+
+```sh
+mkdir -p /volume1/docker/familyhub && cd /volume1/docker/familyhub
+curl -O https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/.env.example
+mkdir data
+id   # note your uid/gid and put them in PUID/PGID in .env
+# edit .env
+docker compose up -d
+docker compose logs -f familyhub
+```
+
+On UGREEN NAS you can also paste the compose file into **Docker → Project → Create**, with the same `.env` values.
+
+The `data` folder holds `familyhub.db` (SQLite). Include it in your NAS backups; stopping the container is not required, but back up the `-wal` file alongside it.
+
+## 4. Install the app on phones
+
+Open `https://hub.thelen-family.be`, sign in, then:
+
+- **iPhone/iPad (Safari):** Share → *Add to Home Screen*. Required for notifications later.
+- **Android (Chrome):** menu → *Install app*.
+
+## Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Database migrations run automatically at start-up. Pin `FAMILYHUB_TAG` to a version (e.g. `0.1.0`) if you prefer to upgrade deliberately; `edge` follows the main branch.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `401 unauthenticated` on `/api/v1/me` | `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN` doesn't match the Access application, or the request didn't go through Access. |
+| App won't install / manifest error in console | The hostname is not covered by the Access application, or a proxy strips cookies on `/manifest.webmanifest`. |
+| Container restarts with "permission denied" on `/data` | `PUID`/`PGID` don't own the `data` folder. |

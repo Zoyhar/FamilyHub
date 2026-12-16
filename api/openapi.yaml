@@ -1,0 +1,124 @@
+openapi: 3.0.3
+info:
+  title: FamilyHub API
+  version: 0.1.0
+  license:
+    name: MIT
+servers:
+  - url: /api/v1
+security:
+  - cfAccess: []
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Liveness probe, no authentication required.
+      security: []
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /me:
+    get:
+      operationId: getMe
+      summary: Current user, provisioned on first authenticated request.
+      responses:
+        "200":
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      operationId: updateMe
+      summary: Update the current user's profile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeUpdate"
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    cfAccess:
+      type: apiKey
+      in: header
+      name: Cf-Access-Jwt-Assertion
+      description: JWT injected by Cloudflare Access in front of the application.
+  responses:
+    Unauthorized:
+      description: Missing or invalid identity.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BadRequest:
+      description: Invalid input.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+    Me:
+      type: object
+      required: [id, email, displayName, locale, createdAt]
+      properties:
+        id:
+          type: string
+          description: UUIDv7.
+        email:
+          type: string
+        displayName:
+          type: string
+        locale:
+          type: string
+          enum: [fr, en]
+          nullable: true
+          description: Preferred UI language; null means "follow the device".
+        createdAt:
+          type: string
+          format: date-time
+    MeUpdate:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        locale:
+          type: string
+          enum: [fr, en]
+          nullable: true
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string

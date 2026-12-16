@@ -1,0 +1,9 @@
+package: api
+output: api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  # Distinguishes "field absent" from "field: null" in PATCH bodies.
+  nullable-type: true
