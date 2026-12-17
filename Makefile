@@ -24,7 +24,7 @@ server:
 build: web server
 
 test:
-	cd server && go test ./...
+	cd server && go test -race ./...
 	cd web && pnpm test
 
 check:
