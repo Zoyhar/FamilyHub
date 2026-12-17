@@ -7,6 +7,7 @@
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import PersonRow from '#lib/components/PersonRow.svelte';
+	import ShareMessage from '#lib/components/ShareMessage.svelte';
 
 	const RELATIONS: RelationType[] = ['partner', 'parent', 'child', 'sibling', 'grandparent', 'grandchild', 'family', 'friend'];
 
@@ -24,6 +25,7 @@
 	let myHouseholds = $state<HouseholdSummary[]>([]);
 	let adults = $state<Person[]>([]);
 	let handoverEmail = $state('');
+	let handedOverTo = $state('');
 
 	async function load() {
 		try {
@@ -92,7 +94,7 @@
 		const email = handoverEmail.trim();
 		if (await run(() => api.invite(handoverHousehold.id, email, 'member', id))) {
 			handoverEmail = '';
-			notice = t('household.inviteCreated', { email });
+			handedOverTo = email;
 		}
 	}
 </script>
@@ -196,6 +198,12 @@
 						<input type="email" bind:value={handoverEmail} autocomplete="off" required />
 					</label>
 					<div class="actions"><button class="button" type="submit">{t('person.handoverSend')}</button></div>
+					{#if handedOverTo}
+						<ShareMessage
+							intro={t('household.inviteCreated', { email: handedOverTo })}
+							message={t('person.handoverMessage', { name: person.displayName, url: location.origin })}
+						/>
+					{/if}
 				</form>
 			</section>
 		{/if}
