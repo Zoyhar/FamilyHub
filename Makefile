@@ -1,6 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 DIST := server/internal/webui/dist
 DEV_EMAIL ?= dev@example.com
+DEV_HOST ?= localhost
 
 .PHONY: all generate web server build test check dev-server dev-web docker clean
 
@@ -36,9 +37,9 @@ dev-server:
 	cd server && FAMILYHUB_AUTH_MODE=dev FAMILYHUB_DEV_USER_EMAIL=$(DEV_EMAIL) \
 		FAMILYHUB_DATA_DIR=../data FAMILYHUB_LOG_FORMAT=text go run ./cmd/familyhub
 
-## dev-web: Vite dev server on :5173, proxying /api to dev-server
+## dev-web: Vite dev server on :5173, proxying /api to dev-server (DEV_HOST=0.0.0.0 inside a container)
 dev-web:
-	cd web && pnpm dev
+	cd web && pnpm dev --host $(DEV_HOST)
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t familyhub:$(VERSION) .

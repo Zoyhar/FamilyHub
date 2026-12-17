@@ -1,0 +1,41 @@
+# Development environment: only Docker is needed on the host.
+#   docker compose -f compose.dev.yml run --rm dev make check test   # one-off commands
+#   docker compose -f compose.dev.yml up serve                       # API :8080 + web :5173
+# See README "Develop with Docker only".
+name: familyhub-dev
+
+x-dev: &dev
+  build:
+    context: .
+    dockerfile: dev/Dockerfile
+    args:
+      DEV_UID: ${DEV_UID:-1000}
+      DEV_GID: ${DEV_GID:-1000}
+  image: familyhub-dev
+  working_dir: /workspace
+  volumes:
+    - .:/workspace
+    # Caches survive container restarts without touching the repo or the host.
+    - go-path:/home/dev/go
+    - go-build:/home/dev/.cache/go-build
+    - pnpm-store:/home/dev/.local/share/pnpm
+
+services:
+  dev:
+    <<: *dev
+    # Stays up for dev containers (VS Code, Claude Code); `run --rm dev <cmd>` replaces it.
+    command: ["sleep", "infinity"]
+
+  serve:
+    <<: *dev
+    environment:
+      DEV_HOST: 0.0.0.0
+    command: ["sh", "-c", "cd web && pnpm install --frozen-lockfile && cd .. && make -j2 dev-server dev-web"]
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:5173:5173"
+
+volumes:
+  go-path: {}
+  go-build: {}
+  pnpm-store: {}

@@ -30,6 +30,7 @@ web/src/
   lib/components/           shared UI (PersonRow, AudiencePicker, ShareMessage…)
   routes/                   pages
   service-worker/           offline shell
+dev/Dockerfile, compose.dev.yml, dev.ps1/dev.sh, .devcontainer/   Docker-only development environment
 ```
 
 New features follow this layout: SQL and permission rules in `store`, thin handlers in `api`, nothing domain-specific in `server`.
@@ -79,9 +80,13 @@ cd web && pnpm check && npx tsc -p src/service-worker --noEmit && pnpm test && p
 
 `make check test` runs the vet, type checks and tests of both sides.
 
+**The maintainer develops on Windows with Docker only.** When Go, Node or pnpm aren't installed on the machine you run on, run every command above inside the dev container instead of installing toolchains: `.\dev.ps1 <command>` (PowerShell) or `./dev.sh <command>`, e.g. `.\dev.ps1 make check test`. Never install Go, Node or other stacks on the host to work around it.
+
 ## Local development
 
 ```sh
+docker compose -f compose.dev.yml up serve   # Docker only: API :8080 + web :5173
+# or, with Go and Node installed locally:
 cd web && pnpm install && cd ..
 make dev-server   # API on :8080, dev identity dev@example.com (DEV_EMAIL=... to change)
 make dev-web      # http://localhost:5173, proxies /api to :8080

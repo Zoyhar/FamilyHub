@@ -30,3 +30,10 @@ updates:
       # Node majors are moved by hand to each new Active LTS.
       - dependency-name: node
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker
+    directory: /dev
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
