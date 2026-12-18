@@ -31,6 +31,27 @@ func (e HealthStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListKind.
+const (
+	Gift     ListKind = "gift"
+	Shopping ListKind = "shopping"
+	Todo     ListKind = "todo"
+)
+
+// Valid indicates whether the value is a known member of the ListKind enum.
+func (e ListKind) Valid() bool {
+	switch e {
+	case Gift:
+		return true
+	case Shopping:
+		return true
+	case Todo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MeLocale.
 const (
 	MeLocaleEn MeLocale = "en"
@@ -43,6 +64,60 @@ func (e MeLocale) Valid() bool {
 	case MeLocaleEn:
 		return true
 	case MeLocaleFr:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MutationType.
+const (
+	CreateItem    MutationType = "createItem"
+	CreateList    MutationType = "createList"
+	DeleteItem    MutationType = "deleteItem"
+	DeleteList    MutationType = "deleteList"
+	ReserveItem   MutationType = "reserveItem"
+	UnreserveItem MutationType = "unreserveItem"
+	UpdateItem    MutationType = "updateItem"
+	UpdateList    MutationType = "updateList"
+)
+
+// Valid indicates whether the value is a known member of the MutationType enum.
+func (e MutationType) Valid() bool {
+	switch e {
+	case CreateItem:
+		return true
+	case CreateList:
+		return true
+	case DeleteItem:
+		return true
+	case DeleteList:
+		return true
+	case ReserveItem:
+		return true
+	case UnreserveItem:
+		return true
+	case UpdateItem:
+		return true
+	case UpdateList:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MutationResultStatus.
+const (
+	Applied  MutationResultStatus = "applied"
+	Rejected MutationResultStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the MutationResultStatus enum.
+func (e MutationResultStatus) Valid() bool {
+	switch e {
+	case Applied:
+		return true
+	case Rejected:
 		return true
 	default:
 		return false
@@ -287,6 +362,50 @@ type InvitationInput struct {
 	UserId *string `json:"userId,omitempty"`
 }
 
+// KnownList defines model for KnownList.
+type KnownList struct {
+	Id      string `json:"id"`
+	Version int64  `json:"version"`
+}
+
+// ListItem defines model for ListItem.
+type ListItem struct {
+	// Archived Gift item removed by the recipient while reserved; never sent to the recipient.
+	Archived   bool                      `json:"archived"`
+	AssigneeId nullable.Nullable[string] `json:"assigneeId"`
+	Checked    bool                      `json:"checked"`
+	CreatedBy  string                    `json:"createdBy"`
+	DueDate    nullable.Nullable[string] `json:"dueDate"`
+	Id         string                    `json:"id"`
+	Position   string                    `json:"position"`
+	Text       string                    `json:"text"`
+	UpdatedAt  time.Time                 `json:"updatedAt"`
+}
+
+// ListKind defines model for ListKind.
+type ListKind string
+
+// ListSnapshot The whole list as the current user may see it.
+type ListSnapshot struct {
+	// Audience Who can see something. Empty means only the person (and guardians).
+	Audience     Audience `json:"audience"`
+	CanEditItems bool     `json:"canEditItems"`
+
+	// CanManage Rename, reshare, delete.
+	CanManage   bool                      `json:"canManage"`
+	CanReserve  bool                      `json:"canReserve"`
+	Id          string                    `json:"id"`
+	Items       []ListItem                `json:"items"`
+	Kind        ListKind                  `json:"kind"`
+	OwnerId     string                    `json:"ownerId"`
+	RecipientId nullable.Nullable[string] `json:"recipientId"`
+
+	// Reservations Always empty for the recipient of a gift list.
+	Reservations []Reservation `json:"reservations"`
+	Title        string        `json:"title"`
+	Version      int64         `json:"version"`
+}
+
 // ManagedProfileInput defines model for ManagedProfileInput.
 type ManagedProfileInput struct {
 	// Birthdate YYYY-MM-DD.
@@ -325,6 +444,51 @@ type Member struct {
 type MemberUpdate struct {
 	Role Role `json:"role"`
 }
+
+// Mutation One change made on a device. Only the fields its type uses are read.
+type Mutation struct {
+	AssigneeId nullable.Nullable[string] `json:"assigneeId,omitempty"`
+
+	// Audience Who can see something. Empty means only the person (and guardians).
+	Audience *Audience `json:"audience,omitempty"`
+	Checked  *bool     `json:"checked,omitempty"`
+
+	// DueDate YYYY-MM-DD.
+	DueDate nullable.Nullable[string] `json:"dueDate,omitempty"`
+
+	// Id Client-generated UUID; makes replays idempotent.
+	Id   string    `json:"id"`
+	Kind *ListKind `json:"kind,omitempty"`
+
+	// ListId createItem only.
+	ListId *string `json:"listId,omitempty"`
+
+	// Position Fractional index; items sort by position, then id.
+	Position *string `json:"position,omitempty"`
+
+	// RecipientId createList of a gift list; defaults to the author.
+	RecipientId *string `json:"recipientId,omitempty"`
+
+	// TargetId The list (createList, updateList, deleteList) or item (all others) id; client-generated on create.
+	TargetId string       `json:"targetId"`
+	Text     *string      `json:"text,omitempty"`
+	Title    *string      `json:"title,omitempty"`
+	Type     MutationType `json:"type"`
+}
+
+// MutationType defines model for Mutation.Type.
+type MutationType string
+
+// MutationResult defines model for MutationResult.
+type MutationResult struct {
+	// Code Why it was rejected (not_found, forbidden, invalid_request, already_reserved…).
+	Code   *string              `json:"code,omitempty"`
+	Id     string               `json:"id"`
+	Status MutationResultStatus `json:"status"`
+}
+
+// MutationResultStatus defines model for MutationResult.Status.
+type MutationResultStatus string
 
 // Person defines model for Person.
 type Person struct {
@@ -407,8 +571,27 @@ type RelationInput struct {
 // RelationType What the person is to the current user (parent = "my parent").
 type RelationType string
 
+// Reservation defines model for Reservation.
+type Reservation struct {
+	ItemId     string `json:"itemId"`
+	ReservedBy string `json:"reservedBy"`
+}
+
 // Role defines model for Role.
 type Role string
+
+// SyncRequest defines model for SyncRequest.
+type SyncRequest struct {
+	Known     []KnownList `json:"known"`
+	Mutations []Mutation  `json:"mutations"`
+}
+
+// SyncResponse defines model for SyncResponse.
+type SyncResponse struct {
+	Lists   []ListSnapshot   `json:"lists"`
+	Results []MutationResult `json:"results"`
+	Revoked []string         `json:"revoked"`
+}
 
 // UserRef defines model for UserRef.
 type UserRef struct {
@@ -480,6 +663,9 @@ type AddGuardianJSONRequestBody = UserRef
 
 // SetRelationJSONRequestBody defines body for SetRelation for application/json ContentType.
 type SetRelationJSONRequestBody = RelationInput
+
+// SyncJSONRequestBody defines body for Sync for application/json ContentType.
+type SyncJSONRequestBody = SyncRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -567,6 +753,9 @@ type ServerInterface interface {
 	// SetRelation Set what this person is to the current user (display only, mirrored for them).
 	// (PUT /people/{personId}/relation)
 	SetRelation(w http.ResponseWriter, r *http.Request, personId PersonId)
+	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
+	// (POST /sync)
+	Sync(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -1225,6 +1414,20 @@ func (siw *ServerInterfaceWrapper) SetRelation(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// Sync operation middleware
+func (siw *ServerInterfaceWrapper) Sync(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Sync(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -1373,6 +1576,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/people/{personId}/relation", wrapper.ClearRelation)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/people/{personId}/relation", wrapper.SetRelation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{personId}/guardians", wrapper.AddGuardian)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sync", wrapper.Sync)
 
 	return m
 }
@@ -2673,6 +2877,42 @@ func (response SetRelation404JSONResponse) VisitSetRelationResponse(w http.Respo
 	return err
 }
 
+type SyncRequestObject struct {
+	Body *SyncJSONRequestBody
+}
+
+type SyncResponseObject interface {
+	VisitSyncResponse(w http.ResponseWriter) error
+}
+
+type Sync200JSONResponse SyncResponse
+
+func (response Sync200JSONResponse) VisitSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Sync400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response Sync400JSONResponse) VisitSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListGroups Groups the current user belongs to.
@@ -2759,6 +2999,9 @@ type StrictServerInterface interface {
 	// SetRelation Set what this person is to the current user (display only, mirrored for them).
 	// (PUT /people/{personId}/relation)
 	SetRelation(ctx context.Context, request SetRelationRequestObject) (SetRelationResponseObject, error)
+	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
+	// (POST /sync)
+	Sync(ctx context.Context, request SyncRequestObject) (SyncResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -3593,6 +3836,37 @@ func (sh *strictHandler) SetRelation(w http.ResponseWriter, r *http.Request, per
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetRelationResponseObject); ok {
 		if err := validResponse.VisitSetRelationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// Sync operation middleware
+func (sh *strictHandler) Sync(w http.ResponseWriter, r *http.Request) {
+	var request SyncRequestObject
+
+	var body SyncJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.Sync(ctx, request.(SyncRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Sync")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SyncResponseObject); ok {
+		if err := validResponse.VisitSyncResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
