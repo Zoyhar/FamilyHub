@@ -66,6 +66,20 @@ Other targets: `make generate` (after editing `api/openapi.yaml`), `make test`, 
 
 In dev mode, add the header `X-Dev-User: someone@example.com` to act as another user.
 
+### Develop with Docker only (Windows-friendly)
+
+Nothing to install but Docker: Go, Node, pnpm, make and gcc live in a dev image (`dev/Dockerfile`).
+
+```powershell
+.\dev.ps1 make check test        # any command, inside the container (./dev.sh on Linux/macOS)
+.\dev.ps1                         # a shell in the container
+docker compose -f compose.dev.yml up serve   # API on http://localhost:8080, web on http://localhost:5173
+```
+
+The first run builds the image; Go and pnpm caches are kept in Docker volumes between runs. On Windows, clone the repo **inside WSL** (e.g. `\\wsl$\Ubuntu\home\you\FamilyHub`) rather than on `C:\`: file access and change detection are much faster there. If your WSL user isn't uid 1000, set `DEV_UID`/`DEV_GID` before the first build so generated files belong to you.
+
+VS Code (Dev Containers extension) and other dev-container tools can also open the repo directly in this environment through `.devcontainer/`.
+
 ## License
 
 [MIT](LICENSE)
