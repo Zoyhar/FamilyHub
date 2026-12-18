@@ -13,7 +13,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Build the dev image for the runner's user
         run: |
           echo "DEV_UID=$(id -u)" >> "$GITHUB_ENV"
