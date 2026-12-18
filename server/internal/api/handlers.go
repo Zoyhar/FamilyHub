@@ -391,3 +391,31 @@ func (s *Server) ClearRelation(ctx context.Context, req ClearRelationRequestObje
 	}
 	return ClearRelation204Response{}, nil
 }
+
+const (
+	maxSyncMutations = 500
+	maxSyncKnown     = 2000
+)
+
+func (s *Server) Sync(ctx context.Context, req SyncRequestObject) (SyncResponseObject, error) {
+	uid, err := actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(req.Body.Mutations) > maxSyncMutations || len(req.Body.Known) > maxSyncKnown {
+		return nil, &store.InvalidError{Message: "too many mutations or known lists in one sync"}
+	}
+	known := make([]store.KnownList, 0, len(req.Body.Known))
+	for _, k := range req.Body.Known {
+		known = append(known, store.KnownList{ID: k.Id, Version: k.Version})
+	}
+	mutations := make([]store.Mutation, 0, len(req.Body.Mutations))
+	for _, m := range req.Body.Mutations {
+		mutations = append(mutations, fromMutation(m))
+	}
+	res, err := s.store.Sync(ctx, uid, known, mutations)
+	if err != nil {
+		return nil, err
+	}
+	return Sync200JSONResponse(toSyncResponse(res)), nil
+}

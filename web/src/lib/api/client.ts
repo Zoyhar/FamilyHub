@@ -15,6 +15,8 @@ export type Invitation = Schemas['Invitation'];
 export type Role = Schemas['Role'];
 export type RelationType = Schemas['RelationType'];
 export type ApiErrorBody = Schemas['Error'];
+export type SyncRequest = Schemas['SyncRequest'];
+export type SyncResponse = Schemas['SyncResponse'];
 
 const BASE = '/api/v1';
 const CACHE_PREFIX = 'familyhub.cache:';
@@ -157,5 +159,7 @@ export const api = {
 	updatePerson: (id: string, update: ProfileUpdate) => request<Person>('PATCH', `/people/${id}`, update),
 	setRelation: (id: string, type: RelationType) => request<Person>('PUT', `/people/${id}/relation`, { type }),
 	clearRelation: (id: string) => request<void>('DELETE', `/people/${id}/relation`),
-	addGuardian: (id: string, userId: string) => request<Person>('POST', `/people/${id}/guardians`, { userId })
+	addGuardian: (id: string, userId: string) => request<Person>('POST', `/people/${id}/guardians`, { userId }),
+
+	sync: (body: SyncRequest) => request<SyncResponse>('POST', '/sync', body)
 };

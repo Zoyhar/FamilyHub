@@ -217,3 +217,34 @@ func TestSPAFallbackAndHeaders(t *testing.T) {
 		t.Fatalf("security headers missing: %v", res.Header)
 	}
 }
+
+func TestSyncEndpoint(t *testing.T) {
+	srv := newTestServer(t, auth.Dev{Email: "alice@example.com"})
+	sync := srv.URL + "/api/v1/sync"
+	body := `{"known":[],"mutations":[
+		{"id":"0193f0c2-0000-7000-8000-000000000001","type":"createList","targetId":"0193f0c2-0000-7000-8000-0000000000a1","kind":"todo","title":"Maison"},
+		{"id":"0193f0c2-0000-7000-8000-000000000002","type":"createItem","targetId":"0193f0c2-0000-7000-8000-0000000000b1","listId":"0193f0c2-0000-7000-8000-0000000000a1","text":"Peindre","position":"a0","dueDate":"2027-01-15","assigneeId":null},
+		{"id":"0193f0c2-0000-7000-8000-000000000003","type":"deleteList","targetId":"0193f0c2-0000-7000-8000-0000000000ff"}
+	]}`
+	status, res := do(t, http.MethodPost, sync, body, nil)
+	if status != http.StatusOK {
+		t.Fatalf("status %d body %v", status, res)
+	}
+	results := res["results"].([]any)
+	if results[0].(map[string]any)["status"] != "applied" || results[2].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("results: %v", results)
+	}
+	lists := res["lists"].([]any)
+	if len(lists) != 1 {
+		t.Fatalf("lists: %v", lists)
+	}
+	item := lists[0].(map[string]any)["items"].([]any)[0].(map[string]any)
+	if item["dueDate"] != "2027-01-15" || item["assigneeId"] != nil {
+		t.Fatalf("item: %v", item)
+	}
+
+	tooMany := `{"known":[],"mutations":[` + strings.TrimSuffix(strings.Repeat(`{"id":"x","type":"deleteList","targetId":"y"},`, 501), ",") + `]}`
+	if status, res := do(t, http.MethodPost, sync, tooMany, nil); status != http.StatusBadRequest {
+		t.Fatalf("oversized batch: status %d body %v", status, res)
+	}
+}

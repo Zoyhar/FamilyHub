@@ -276,6 +276,11 @@ func deleteUser(ctx context.Context, tx *sql.Tx, userID string) error {
 	if err := forgetPrincipal(ctx, tx, PrincipalUser, userID); err != nil {
 		return err
 	}
+	// Their lists go with them (foreign keys); drop those lists' audiences too.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM audience_entries WHERE object_type = ? AND object_id IN
+		(SELECT id FROM lists WHERE owner_id = ?2 OR recipient_id = ?2)`, objectList, userID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM audience_entries WHERE object_type = ? AND object_id = ?`,
 		objectBirthdate, userID); err != nil {
 		return err

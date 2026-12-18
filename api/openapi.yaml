@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: MIT
 servers:
@@ -503,6 +503,30 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /sync:
+    post:
+      operationId: sync
+      summary: Apply queued list changes, then return every visible list that changed since the client's versions.
+      description: |
+        Mutations are applied in order, each on its own; a rejected one doesn't stop the others.
+        Replaying a mutation id returns its first result without applying it twice.
+        A list the client knows but may no longer see (deleted, unshared) is listed in `revoked`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncRequest"
+      responses:
+        "200":
+          description: Results and changed lists.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
 components:
   securitySchemes:
     cfAccess:
@@ -900,3 +924,177 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Member"
+
+    ListKind:
+      type: string
+      enum: [todo, shopping, gift]
+
+    KnownList:
+      type: object
+      required: [id, version]
+      properties:
+        id:
+          type: string
+        version:
+          type: integer
+          format: int64
+
+    Mutation:
+      type: object
+      description: One change made on a device. Only the fields its type uses are read.
+      required: [id, type, targetId]
+      properties:
+        id:
+          type: string
+          description: Client-generated UUID; makes replays idempotent.
+        type:
+          type: string
+          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem]
+        targetId:
+          type: string
+          description: The list (createList, updateList, deleteList) or item (all others) id; client-generated on create.
+        listId:
+          type: string
+          description: createItem only.
+        kind:
+          $ref: "#/components/schemas/ListKind"
+        title:
+          type: string
+        audience:
+          $ref: "#/components/schemas/Audience"
+        recipientId:
+          type: string
+          description: createList of a gift list; defaults to the author.
+        text:
+          type: string
+        checked:
+          type: boolean
+        position:
+          type: string
+          description: Fractional index; items sort by position, then id.
+        assigneeId:
+          type: string
+          nullable: true
+        dueDate:
+          type: string
+          nullable: true
+          description: YYYY-MM-DD.
+
+    MutationResult:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [applied, rejected]
+        code:
+          type: string
+          description: Why it was rejected (not_found, forbidden, invalid_request, already_reserved…).
+
+    SyncRequest:
+      type: object
+      required: [known, mutations]
+      properties:
+        known:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: "#/components/schemas/KnownList"
+        mutations:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/Mutation"
+
+    ListItem:
+      type: object
+      required: [id, text, checked, position, assigneeId, dueDate, archived, createdBy, updatedAt]
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        checked:
+          type: boolean
+        position:
+          type: string
+        assigneeId:
+          type: string
+          nullable: true
+        dueDate:
+          type: string
+          nullable: true
+        archived:
+          type: boolean
+          description: Gift item removed by the recipient while reserved; never sent to the recipient.
+        createdBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+
+    Reservation:
+      type: object
+      required: [itemId, reservedBy]
+      properties:
+        itemId:
+          type: string
+        reservedBy:
+          type: string
+
+    ListSnapshot:
+      type: object
+      description: The whole list as the current user may see it.
+      required: [id, kind, title, ownerId, recipientId, audience, version, canManage, canEditItems, canReserve, items, reservations]
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: "#/components/schemas/ListKind"
+        title:
+          type: string
+        ownerId:
+          type: string
+        recipientId:
+          type: string
+          nullable: true
+        audience:
+          $ref: "#/components/schemas/Audience"
+        version:
+          type: integer
+          format: int64
+        canManage:
+          type: boolean
+          description: Rename, reshare, delete.
+        canEditItems:
+          type: boolean
+        canReserve:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ListItem"
+        reservations:
+          type: array
+          description: Always empty for the recipient of a gift list.
+          items:
+            $ref: "#/components/schemas/Reservation"
+
+    SyncResponse:
+      type: object
+      required: [lists, revoked, results]
+      properties:
+        lists:
+          type: array
+          items:
+            $ref: "#/components/schemas/ListSnapshot"
+        revoked:
+          type: array
+          items:
+            type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/MutationResult"

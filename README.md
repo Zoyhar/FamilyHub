@@ -4,7 +4,7 @@
 
 A self-hosted family organiser — shared calendars, lists and members across several households — built as an installable, offline-capable web app (PWA) in French and English. It runs as a single small Docker container on a NAS, behind Cloudflare Tunnel and Cloudflare Access.
 
-> **Status:** milestone 1 (members). Households, cross-household groups, invitations, child profiles and shared birthdays work; calendar and lists come next.
+> **Status:** milestone 2a (lists). Members, households, groups and invitations work, and so do to-do, shopping and gift lists, offline included. Comments and photos on lists come next, then the calendar.
 
 ## Features (planned for v1)
 
@@ -66,6 +66,7 @@ Other targets: `make generate` (after editing `api/openapi.yaml`), `make test`, 
 
 In dev mode, add the header `X-Dev-User: someone@example.com` to act as another user.
 
+End-to-end tests drive two users against a fresh dev server (empty data folder, `DEV_EMAIL=alice@example.com`): `cd web && pnpm exec playwright install chromium && pnpm test:e2e`.
 ### Develop with Docker only (Windows-friendly)
 
 Nothing to install but Docker: Go, Node, pnpm, make and gcc live in a dev image (`dev/Dockerfile`).

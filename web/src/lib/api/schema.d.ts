@@ -354,6 +354,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply queued list changes, then return every visible list that changed since the client's versions.
+         * @description Mutations are applied in order, each on its own; a rejected one doesn't stop the others.
+         *     Replaying a mutation id returns its first result without applying it twice.
+         *     A list the client knows but may no longer see (deleted, unshared) is listed in `revoked`.
+         */
+        post: operations["sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -511,6 +533,87 @@ export interface components {
             name: string;
             myRole: components["schemas"]["Role"];
             members: components["schemas"]["Member"][];
+        };
+        /** @enum {string} */
+        ListKind: "todo" | "shopping" | "gift";
+        KnownList: {
+            id: string;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description One change made on a device. Only the fields its type uses are read. */
+        Mutation: {
+            /** @description Client-generated UUID; makes replays idempotent. */
+            id: string;
+            /** @enum {string} */
+            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem";
+            /** @description The list (createList, updateList, deleteList) or item (all others) id; client-generated on create. */
+            targetId: string;
+            /** @description createItem only. */
+            listId?: string;
+            kind?: components["schemas"]["ListKind"];
+            title?: string;
+            audience?: components["schemas"]["Audience"];
+            /** @description createList of a gift list; defaults to the author. */
+            recipientId?: string;
+            text?: string;
+            checked?: boolean;
+            /** @description Fractional index; items sort by position, then id. */
+            position?: string;
+            assigneeId?: string | null;
+            /** @description YYYY-MM-DD. */
+            dueDate?: string | null;
+        };
+        MutationResult: {
+            id: string;
+            /** @enum {string} */
+            status: "applied" | "rejected";
+            /** @description Why it was rejected (not_found, forbidden, invalid_request, already_reserved…). */
+            code?: string;
+        };
+        SyncRequest: {
+            known: components["schemas"]["KnownList"][];
+            mutations: components["schemas"]["Mutation"][];
+        };
+        ListItem: {
+            id: string;
+            text: string;
+            checked: boolean;
+            position: string;
+            assigneeId: string | null;
+            dueDate: string | null;
+            /** @description Gift item removed by the recipient while reserved; never sent to the recipient. */
+            archived: boolean;
+            createdBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        Reservation: {
+            itemId: string;
+            reservedBy: string;
+        };
+        /** @description The whole list as the current user may see it. */
+        ListSnapshot: {
+            id: string;
+            kind: components["schemas"]["ListKind"];
+            title: string;
+            ownerId: string;
+            recipientId: string | null;
+            audience: components["schemas"]["Audience"];
+            /** Format: int64 */
+            version: number;
+            /** @description Rename, reshare, delete. */
+            canManage: boolean;
+            canEditItems: boolean;
+            canReserve: boolean;
+            items: components["schemas"]["ListItem"][];
+            /** @description Always empty for the recipient of a gift list. */
+            reservations: components["schemas"]["Reservation"][];
+        };
+        SyncResponse: {
+            lists: components["schemas"]["ListSnapshot"][];
+            revoked: string[];
+            results: components["schemas"]["MutationResult"][];
         };
     };
     responses: {
@@ -1258,6 +1361,31 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Results and changed lists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
 }

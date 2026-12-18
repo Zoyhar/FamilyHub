@@ -139,3 +139,96 @@ func toHousehold(h store.Household) Household {
 func toGroup(g store.Group) Group {
 	return Group{Id: g.ID, Name: g.Name, MyRole: Role(g.MyRole), Members: toMembers(g.Members)}
 }
+
+func optional(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func fromNullable(n nullable.Nullable[string]) (value *string, set bool) {
+	if !n.IsSpecified() {
+		return nil, false
+	}
+	if n.IsNull() {
+		return nil, true
+	}
+	v := n.MustGet()
+	return &v, true
+}
+
+func fromMutation(m Mutation) store.Mutation {
+	out := store.Mutation{
+		ID:          m.Id,
+		Type:        string(m.Type),
+		TargetID:    m.TargetId,
+		ListID:      optional(m.ListId),
+		RecipientID: optional(m.RecipientId),
+		Title:       m.Title,
+		Text:        m.Text,
+		Checked:     m.Checked,
+		Position:    m.Position,
+	}
+	if m.Kind != nil {
+		out.Kind = string(*m.Kind)
+	}
+	if m.Audience != nil {
+		a := fromAudience(*m.Audience)
+		out.Audience = &a
+	}
+	out.AssigneeID, out.SetAssignee = fromNullable(m.AssigneeId)
+	out.DueDate, out.SetDueDate = fromNullable(m.DueDate)
+	return out
+}
+
+func toSyncResponse(r store.SyncResult) SyncResponse {
+	out := SyncResponse{
+		Lists:   make([]ListSnapshot, 0, len(r.Lists)),
+		Revoked: r.Revoked,
+		Results: make([]MutationResult, 0, len(r.Results)),
+	}
+	for _, l := range r.Lists {
+		items := make([]ListItem, 0, len(l.Items))
+		for _, it := range l.Items {
+			items = append(items, ListItem{
+				Id:         it.ID,
+				Text:       it.Text,
+				Checked:    it.Checked,
+				Position:   it.Position,
+				AssigneeId: nullableString(it.AssigneeID),
+				DueDate:    nullableString(it.DueDate),
+				Archived:   it.Archived,
+				CreatedBy:  it.CreatedBy,
+				UpdatedAt:  it.UpdatedAt,
+			})
+		}
+		reservations := make([]Reservation, 0, len(l.Reservations))
+		for _, res := range l.Reservations {
+			reservations = append(reservations, Reservation{ItemId: res.ItemID, ReservedBy: res.ReservedBy})
+		}
+		out.Lists = append(out.Lists, ListSnapshot{
+			Id:           l.ID,
+			Kind:         ListKind(l.Kind),
+			Title:        l.Title,
+			OwnerId:      l.OwnerID,
+			RecipientId:  nullableString(l.RecipientID),
+			Audience:     toAudience(l.Audience),
+			Version:      l.Version,
+			CanManage:    l.CanManage,
+			CanEditItems: l.CanEditItems,
+			CanReserve:   l.CanReserve,
+			Items:        items,
+			Reservations: reservations,
+		})
+	}
+	for _, res := range r.Results {
+		mr := MutationResult{Id: res.ID, Status: MutationResultStatus(res.Status)}
+		if res.Code != "" {
+			code := res.Code
+			mr.Code = &code
+		}
+		out.Results = append(out.Results, mr)
+	}
+	return out
+}
