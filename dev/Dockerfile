@@ -2,7 +2,7 @@
 # Used by compose.dev.yml and .devcontainer; not the production image.
 FROM node:26-bookworm-slim AS node
 
-FROM golang:1.26-bookworm
+FROM golang:1.27-bookworm
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
