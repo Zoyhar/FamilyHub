@@ -9,6 +9,8 @@ import {
 	type ProfileUpdate
 } from './api/client';
 import { isLocale, setLocalePreference } from './i18n/index.svelte';
+import { clearLocalData } from './lists/db';
+import { listSync } from './lists/sync.svelte';
 
 const CACHE_KEY = 'familyhub.me';
 
@@ -55,6 +57,8 @@ class Session {
 				this.me = null;
 				writeCachedMe(null);
 				clearCache();
+				listSync.stop();
+				void clearLocalData();
 				this.uninvitedEmail = /(\S+@\S+)$/.exec(error.message)?.[1] ?? '';
 				this.status = 'notInvited';
 				return;
@@ -68,7 +72,11 @@ class Session {
 	}
 
 	private apply(me: Me): void {
-		if (this.me && this.me.id !== me.id) clearCache();
+		if (this.me && this.me.id !== me.id) {
+			clearCache();
+			listSync.stop();
+			void clearLocalData();
+		}
 		this.me = me;
 		writeCachedMe(me);
 		// The server-side preference wins so the language follows the user across devices.

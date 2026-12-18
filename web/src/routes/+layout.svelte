@@ -4,6 +4,7 @@
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
+	import { listSync } from '#lib/lists/sync.svelte.js';
 	import BottomNav from '#lib/components/BottomNav.svelte';
 	import StatusBanner from '#lib/components/StatusBanner.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -13,6 +14,11 @@
 
 	$effect(() => {
 		document.documentElement.lang = i18n.locale;
+	});
+
+	// Lists work from the local copy, so they start as soon as the user is known, even offline.
+	$effect(() => {
+		if (session.me) listSync.start(session.me.id);
 	});
 
 	onMount(() => {
