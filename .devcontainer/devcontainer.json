@@ -1,0 +1,14 @@
+{
+	"name": "FamilyHub",
+	"dockerComposeFile": "../compose.dev.yml",
+	"service": "dev",
+	"workspaceFolder": "/workspace",
+	"remoteUser": "dev",
+	"forwardPorts": [8080, 5173],
+	"postCreateCommand": "cd web && pnpm install --frozen-lockfile",
+	"customizations": {
+		"vscode": {
+			"extensions": ["golang.go", "svelte.svelte-vscode"]
+		}
+	}
+}

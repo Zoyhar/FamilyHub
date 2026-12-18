@@ -1,0 +1,31 @@
+# Checks that the Docker-only development environment still builds and runs the full verification.
+name: Dev environment
+
+on:
+  pull_request:
+    paths: ["dev/**", "compose.dev.yml", ".devcontainer/**", "Makefile", ".github/workflows/dev-env.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the dev image for the runner's user
+        run: |
+          echo "DEV_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "DEV_GID=$(id -g)" >> "$GITHUB_ENV"
+      - run: docker compose -f compose.dev.yml build dev
+      - name: Full verification inside the container
+        run: |
+          docker compose -f compose.dev.yml run --rm dev sh -c '
+            set -e
+            cd web && pnpm install --frozen-lockfile && cd ..
+            make generate
+            git diff --exit-code
+            make check test
+            make build
+          '
