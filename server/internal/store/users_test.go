@@ -66,6 +66,8 @@ func TestUpdateProfile(t *testing.T) {
 		"empty name":      {DisplayName: ptr("  ")},
 		"bad birthdate":   {Birthdate: ptr("31/12/1990"), SetBirthdate: true},
 		"future birthday": {Birthdate: ptr("2999-01-01"), SetBirthdate: true},
+		"theme":           {Theme: ptr("sepia")},
+		"accent":          {Accent: ptr("#ff0000")},
 	} {
 		var inv *InvalidError
 		if _, err := s.UpdateProfile(ctx, u.ID, upd); !errors.As(err, &inv) {
@@ -106,3 +108,20 @@ func TestDisplayNameFromEmail(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestAppearance(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	u := must[User](t)(s.SignIn(ctx, "anna@example.com"))
+	if u.Theme != "system" || u.Accent != "terracotta" {
+		t.Fatalf("defaults: %q %q", u.Theme, u.Accent)
+	}
+	u = must[User](t)(s.UpdateProfile(ctx, u.ID, ProfileUpdate{Theme: ptr("dark"), Accent: ptr("teal")}))
+	if u.Theme != "dark" || u.Accent != "teal" {
+		t.Fatalf("update not applied: %q %q", u.Theme, u.Accent)
+	}
+	u = must[User](t)(s.UpdateProfile(ctx, u.ID, ProfileUpdate{DisplayName: ptr("Anna")}))
+	if u.Theme != "dark" || u.Accent != "teal" {
+		t.Fatalf("other updates keep the appearance: %q %q", u.Theme, u.Accent)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,8 @@ type User struct {
 	Email       string // empty for managed profiles
 	DisplayName string
 	Locale      *string
+	Theme       string
+	Accent      string
 	Birthdate   *string // YYYY-MM-DD
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -37,6 +40,8 @@ type ProfileUpdate struct {
 	// Locale is applied when SetLocale is true; a nil Locale then clears the preference.
 	Locale    *string
 	SetLocale bool
+	Theme     *string
+	Accent    *string
 	// Birthdate is applied when SetBirthdate is true; nil clears it.
 	Birthdate    *string
 	SetBirthdate bool
@@ -44,7 +49,12 @@ type ProfileUpdate struct {
 	BirthdateAudience *[]Principal
 }
 
-const userColumns = `id, kind, email, display_name, locale, birthdate, created_at, updated_at`
+const userColumns = `id, kind, email, display_name, locale, theme, accent, birthdate, created_at, updated_at`
+
+var (
+	themes  = []string{"system", "light", "dark"}
+	accents = []string{"terracotta", "blue", "teal", "green", "purple", "pink", "amber", "slate"}
+)
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var (
@@ -52,7 +62,7 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 		email, locale, birthdate sql.NullString
 		createdAt, updatedAt     string
 	)
-	if err := row.Scan(&u.ID, &u.Kind, &email, &u.DisplayName, &locale, &birthdate, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Kind, &email, &u.DisplayName, &locale, &u.Theme, &u.Accent, &birthdate, &createdAt, &updatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
@@ -215,6 +225,13 @@ func (s *Store) applyProfileUpdate(ctx context.Context, tx *sql.Tx, actor, targe
 		locale = sql.NullString{String: *upd.Locale, Valid: true}
 	}
 
+	if upd.Theme != nil && !slices.Contains(themes, *upd.Theme) {
+		return invalid("theme must be system, light or dark")
+	}
+	if upd.Accent != nil && !slices.Contains(accents, *upd.Accent) {
+		return invalid("accent is not one of the app's colours")
+	}
+
 	var birthdate sql.NullString
 	if upd.SetBirthdate && upd.Birthdate != nil {
 		d, err := time.Parse("2006-01-02", *upd.Birthdate)
@@ -236,10 +253,13 @@ func (s *Store) applyProfileUpdate(ctx context.Context, tx *sql.Tx, actor, targe
 		`UPDATE users SET
 			display_name = COALESCE(?, display_name),
 			locale = CASE WHEN ? THEN ? ELSE locale END,
+			theme = COALESCE(?, theme),
+			accent = COALESCE(?, accent),
 			birthdate = CASE WHEN ? THEN ? ELSE birthdate END,
 			updated_at = ?
 		 WHERE id = ?`,
-		displayName, upd.SetLocale, locale, upd.SetBirthdate, birthdate, s.now().Format(timeLayout), target); err != nil {
+		displayName, upd.SetLocale, locale, nullString(upd.Theme), nullString(upd.Accent), upd.SetBirthdate, birthdate,
+		s.now().Format(timeLayout), target); err != nil {
 		return err
 	}
 

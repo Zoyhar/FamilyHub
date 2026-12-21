@@ -8,6 +8,7 @@ import {
 	type Me,
 	type ProfileUpdate
 } from './api/client';
+import { applyAppearance } from './appearance';
 import { isLocale, setLocalePreference } from './i18n/index.svelte';
 import { clearLocalData } from './lists/db';
 import { listSync } from './lists/sync.svelte';
@@ -81,6 +82,7 @@ class Session {
 		writeCachedMe(me);
 		// The server-side preference wins so the language follows the user across devices.
 		setLocalePreference(isLocale(me.locale) ? me.locale : null);
+		applyAppearance(me.theme, me.accent);
 	}
 }
 

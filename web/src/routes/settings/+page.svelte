@@ -5,6 +5,7 @@
 	import type { Principal } from '#lib/api/client.js';
 	import { messageFor } from '#lib/errors.js';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
+	import { ACCENTS, applyAppearance, SWATCHES, THEMES, type Accent, type Theme } from '#lib/appearance.js';
 
 	let profileName = $state('');
 	let profileBirthdate = $state('');
@@ -45,6 +46,25 @@
 	let saved = $state(false);
 	let failed = $state(false);
 
+	let appearanceSaved = $state(false);
+	let appearanceFailed = $state(false);
+
+	// Applied at once; the profile keeps it for the other devices.
+	async function chooseAppearance(change: { theme?: Theme; accent?: Accent }) {
+		const me = session.me;
+		if (!me) return;
+		applyAppearance(change.theme ?? me.theme, change.accent ?? me.accent);
+		appearanceSaved = false;
+		appearanceFailed = false;
+		try {
+			await session.update(change);
+			appearanceSaved = true;
+		} catch {
+			applyAppearance(me.theme, me.accent);
+			appearanceFailed = true;
+		}
+	}
+
 	async function choose(preference: Locale | null) {
 		setLocalePreference(preference);
 		saved = false;
@@ -82,6 +102,36 @@
 		{#if profileSaved}<p class="note" role="status">{t('settings.saved')}</p>{/if}
 		{#if profileError}<p class="error" role="alert">{profileError}</p>{/if}
 	</form>
+{/if}
+
+{#if session.me}
+	<section class="card">
+		<h2>{t('appearance.title')}</h2>
+		<div class="options" role="radiogroup" aria-label={t('appearance.theme')}>
+			{#each THEMES as theme (theme)}
+				<label>
+					<input type="radio" name="theme" checked={session.me.theme === theme} onchange={() => chooseAppearance({ theme })} />
+					{t(`appearance.theme.${theme}`)}
+				</label>
+			{/each}
+		</div>
+		<p class="label">{t('appearance.accent')}</p>
+		<div class="swatches" role="radiogroup" aria-label={t('appearance.accent')}>
+			{#each ACCENTS as accent (accent)}
+				<label class="swatch" style:--swatch={SWATCHES[accent]} title={t(`appearance.accent.${accent}`)}>
+					<input
+						type="radio"
+						name="accent"
+						checked={session.me.accent === accent}
+						aria-label={t(`appearance.accent.${accent}`)}
+						onchange={() => chooseAppearance({ accent })}
+					/>
+				</label>
+			{/each}
+		</div>
+		{#if appearanceSaved}<p class="note" role="status">{t('settings.saved')}</p>{/if}
+		{#if appearanceFailed}<p class="note" role="status">{t('status.error')}</p>{/if}
+	</section>
 {/if}
 
 <section class="card">
@@ -147,6 +197,44 @@
 	.options {
 		display: grid;
 		gap: 4px;
+	}
+
+	.label {
+		margin: 12px 0 8px;
+		font-weight: 600;
+	}
+
+	.swatches {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+	}
+
+	.swatch {
+		width: 36px;
+		height: 36px;
+		border-radius: 50%;
+		background: var(--swatch);
+		cursor: pointer;
+	}
+
+	.swatch:has(input:checked) {
+		box-shadow:
+			0 0 0 3px var(--surface),
+			0 0 0 5px var(--swatch);
+	}
+
+	.swatch:has(input:focus-visible) {
+		outline: 2px solid var(--text);
+		outline-offset: 5px;
+	}
+
+	.swatch input {
+		width: 100%;
+		height: 100%;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
 	}
 
 	.options label {

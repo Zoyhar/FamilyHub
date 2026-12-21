@@ -1,3 +1,61 @@
+/* Main colour: a light-theme and a dark-theme shade, each with a soft tint. All pairs reach 4.5:1. */
+:root,
+:root[data-accent='terracotta'] {
+	--accent-l: #a84733;
+	--accent-soft-l: #f3e5e2;
+	--accent-d: #e17e63;
+	--accent-soft-d: #3f2c26;
+}
+
+:root[data-accent='blue'] {
+	--accent-l: #2d64c0;
+	--accent-soft-l: #e2e9f6;
+	--accent-d: #7aa7f0;
+	--accent-soft-d: #2d333f;
+}
+
+:root[data-accent='teal'] {
+	--accent-l: #0d706b;
+	--accent-soft-l: #ddebea;
+	--accent-d: #4fbfb4;
+	--accent-soft-d: #253834;
+}
+
+:root[data-accent='green'] {
+	--accent-l: #29753f;
+	--accent-soft-l: #e1ece4;
+	--accent-d: #6cc387;
+	--accent-soft-d: #2a382c;
+}
+
+:root[data-accent='purple'] {
+	--accent-l: #7449c4;
+	--accent-soft-l: #ece6f7;
+	--accent-d: #ad8fe8;
+	--accent-soft-d: #362f3d;
+}
+
+:root[data-accent='pink'] {
+	--accent-l: #b03870;
+	--accent-soft-l: #f4e3eb;
+	--accent-d: #ea86b2;
+	--accent-soft-d: #412d34;
+}
+
+:root[data-accent='amber'] {
+	--accent-l: #955a00;
+	--accent-soft-l: #f0e8db;
+	--accent-d: #e8a94a;
+	--accent-soft-d: #413421;
+}
+
+:root[data-accent='slate'] {
+	--accent-l: #4a5568;
+	--accent-soft-l: #e6e7ea;
+	--accent-d: #a3b1c4;
+	--accent-soft-d: #343537;
+}
+
 :root {
 	--bg: #f7f3ee;
 	--surface: #ffffff;
@@ -5,9 +63,9 @@
 	--text: #2a2622;
 	--text-muted: #6f675f;
 	--border: #e3dbd1;
-	--accent: #c4553a;
+	--accent: var(--accent-l);
 	--accent-contrast: #ffffff;
-	--accent-soft: #f6e1da;
+	--accent-soft: var(--accent-soft-l);
 	--calendar: #3f7d6e;
 	--lists: #c4553a;
 	--members: #5c6bb0;
@@ -23,17 +81,41 @@
 	color-scheme: light dark;
 }
 
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+
+/* The dark set is written twice: chosen in the app, or following the device unless light was chosen. */
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #1c1a18;
+	--surface: #262320;
+	--surface-muted: #302c28;
+	--text: #f1ece6;
+	--text-muted: #b0a79d;
+	--border: #3a3531;
+	--accent: var(--accent-d);
+	--accent-contrast: #1c1a18;
+	--accent-soft: var(--accent-soft-d);
+	--calendar: #6fb3a2;
+	--lists: #e07a5f;
+	--members: #93a0e0;
+	--warning-bg: #3d3420;
+	--warning-text: #f2d48a;
+	--shadow: none;
+}
+
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-theme='light']) {
 		--bg: #1c1a18;
 		--surface: #262320;
 		--surface-muted: #302c28;
 		--text: #f1ece6;
 		--text-muted: #b0a79d;
 		--border: #3a3531;
-		--accent: #e07a5f;
+		--accent: var(--accent-d);
 		--accent-contrast: #1c1a18;
-		--accent-soft: #3d2a24;
+		--accent-soft: var(--accent-soft-d);
 		--calendar: #6fb3a2;
 		--lists: #e07a5f;
 		--members: #93a0e0;
