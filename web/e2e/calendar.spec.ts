@@ -97,3 +97,23 @@ test('changing one occurrence of a weekly event leaves the others', async ({ bro
 		await expect(await openDay(b, day, title)).toContainText(time);
 	}
 });
+
+test('the month view follows its arrows and the scroll', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await a.goto('/calendar?view=month');
+	const month = (offset: number) => {
+		const d = new Date();
+		const n = new Date(d.getFullYear(), d.getMonth() + offset, 1);
+		return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`;
+	};
+	await expect(a.locator(`[data-month="${month(0)}"]`)).toBeInViewport();
+	await a.getByRole('button', { name: 'Next month' }).click();
+	await expect(a.locator(`[data-month="${month(1)}"] h3`)).toBeInViewport();
+	await expect(a.getByRole('heading', { level: 2 }).first()).toHaveText(await a.locator(`[data-month="${month(1)}"] h3`).innerText());
+
+	const scroller = a.locator('.scroller');
+	await scroller.evaluate((el) => el.scrollBy(0, el.scrollHeight));
+	await expect(a.locator(`[data-month="${month(14)}"]`)).toBeAttached();
+	await a.getByRole('button', { name: 'Today', exact: true }).click();
+	await expect(a.locator(`[data-month="${month(0)}"] h3`)).toBeInViewport();
+});
