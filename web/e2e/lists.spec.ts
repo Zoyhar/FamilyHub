@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { alice, as, bob, setUpFamily } from './family';
+import { alice, as, bob, goOffline, setUpFamily } from './family';
 
 setUpFamily();
 
@@ -49,7 +49,7 @@ test('offline edits from two people converge', async ({ browser }) => {
 	await openList(b, title);
 	await expect(b.getByRole('button', { name: 'Bread', exact: true })).toBeVisible();
 
-	await b.context().setOffline(true);
+	await goOffline(b);
 	await expect(b.getByText('Offline: your changes are kept on this device.')).toBeVisible();
 	await addItem(b, 'Eggs');
 	await b.getByRole('checkbox', { name: 'Milk' }).check();
@@ -109,7 +109,7 @@ test('a photo and a comment added offline reach the others', async ({ browser })
 	await addItem(a, 'Milk');
 	await openItem(a, 'Milk');
 
-	await a.context().setOffline(true);
+	await goOffline(a);
 	await a.locator('input[type=file]').setInputFiles({ name: 'milk.png', mimeType: 'image/png', buffer: redPng });
 	await expect(a.locator('.unsent')).toHaveCount(1);
 	await a.getByLabel('Write a comment').fill('The green bottle');

@@ -2,7 +2,10 @@
 // for information about these interfaces
 declare global {
 	namespace App {
-		// interface Error {}
+		interface Error {
+			/** What went wrong and where, to copy and send; see hooks.client.ts. */
+			details?: string;
+		}
 		// interface Locals {}
 		// interface PageData {}
 		// interface PageState {}

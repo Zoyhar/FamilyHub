@@ -15,6 +15,15 @@ func nullableString(v *string) nullable.Nullable[string] {
 	return nullable.NewNullableWithValue(*v)
 }
 
+// orEmpty makes an absent list an empty one: a nil slice would be sent as null, which the web app
+// can't iterate over.
+func orEmpty[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
 func toAudience(in []store.Principal) Audience {
 	out := make(Audience, 0, len(in))
 	for _, p := range in {
@@ -209,7 +218,7 @@ func fromMutation(m Mutation) store.Mutation {
 func toSyncResponse(r store.SyncResult) SyncResponse {
 	out := SyncResponse{
 		Lists:   make([]ListSnapshot, 0, len(r.Lists)),
-		Revoked: r.Revoked,
+		Revoked: orEmpty(r.Revoked),
 		Results: make([]MutationResult, 0, len(r.Results)),
 	}
 	for _, l := range r.Lists {
@@ -260,7 +269,7 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 			Photos:       photos,
 		})
 	}
-	out.RevokedCalendars = r.RevokedCalendars
+	out.RevokedCalendars = orEmpty(r.RevokedCalendars)
 	out.Calendars = make([]Calendar, 0, len(r.Calendars))
 	for _, c := range r.Calendars {
 		events := make([]CalendarEvent, 0, len(c.Events))
@@ -276,10 +285,10 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 				AllDay:         e.AllDay,
 				TimeZone:       e.TimeZone,
 				Rrule:          nullableString(e.RRule),
-				Exdates:        e.Exdates,
+				Exdates:        orEmpty(e.Exdates),
 				RecurrenceOf:   nullableString(e.RecurrenceOf),
 				RecurrenceId:   nullableString(e.RecurrenceID),
-				Participants:   e.Participants,
+				Participants:   orEmpty(e.Participants),
 				CustomAudience: e.CustomAudience,
 				Audience:       toAudience(e.Audience),
 				CreatedBy:      e.CreatedBy,
@@ -302,7 +311,7 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 			CanAddEvents: c.CanAddEvents,
 			Full:         c.Full,
 			Events:       events,
-			EventIds:     c.EventIDs,
+			EventIds:     orEmpty(c.EventIDs),
 		})
 	}
 	for _, res := range r.Results {

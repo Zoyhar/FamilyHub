@@ -70,9 +70,35 @@ func do(t *testing.T, method, url, body string, headers map[string]string) (int,
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	var out map[string]any
-	_ = json.NewDecoder(res.Body).Decode(&out)
+	var decoded any
+	_ = json.NewDecoder(res.Body).Decode(&decoded)
+	uniqueIDs(t, method+" "+url, decoded)
+	out, _ := decoded.(map[string]any)
 	return res.StatusCode, out
+}
+
+// uniqueIDs fails when a list of a response holds the same id twice: the web app keys what it shows by id.
+func uniqueIDs(t *testing.T, at string, v any) {
+	t.Helper()
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			uniqueIDs(t, at+"."+k, child)
+		}
+	case []any:
+		seen := map[string]bool{}
+		for _, child := range v {
+			key, _ := child.(string)
+			if m, ok := child.(map[string]any); ok {
+				key, _ = m["id"].(string)
+			}
+			if key != "" && seen[key] {
+				t.Errorf("%s holds %q twice", at, key)
+			}
+			seen[key] = true
+			uniqueIDs(t, at+"[]", child)
+		}
+	}
 }
 
 func TestHealthNeedsNoAuth(t *testing.T) {

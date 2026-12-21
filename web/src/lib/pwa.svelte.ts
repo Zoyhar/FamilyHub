@@ -29,6 +29,10 @@ class PwaState {
 				// The first install also fires controllerchange; only later ones mean a new version.
 				if (hadController) this.updateReady = true;
 			});
+			// Without a controller, screens not opened yet couldn't load offline although they are stored.
+			void navigator.serviceWorker.ready.then((registration) => {
+				if (!navigator.serviceWorker.controller) registration.active?.postMessage('claim');
+			});
 		}
 	}
 

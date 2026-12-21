@@ -7,9 +7,9 @@
 	import LocationField from './LocationField.svelte';
 	import type { CalendarMeta } from './apply.js';
 	import { weekdayName } from './format.js';
-	import { isValid, shiftEnd, wallsOf, type EventValues } from './form.js';
+	import { endsBeforeStart, isValid, shiftEnd, wallsOf, type EventValues } from './form.js';
 	import { nthWeekday, type Freq } from './rules.js';
-	import { parseWall, weekday } from './time.js';
+	import { isWall, parseWall, today, weekday } from './time.js';
 
 	let {
 		values = $bindable(),
@@ -32,11 +32,13 @@
 	const freqs: Freq[] = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
 	const me = $derived(session.me);
 	const everyone = $derived(me ? [{ id: me.id, displayName: me.displayName }, ...people.list] : people.list);
-	const valid = $derived(isValid(values));
-	const startWall = $derived(wallsOf(values).start);
+	const backwards = $derived(endsBeforeStart(values));
+	// While a date is being typed or was cleared, its input is empty.
+	const startDay = $derived(isWall(values.startDate) ? values.startDate : today());
 
 	let previous = $state.snapshot(values);
 	function startChanged() {
+		if (!isWall(wallsOf(values).start)) return;
 		shiftEnd(previous, values);
 		previous = $state.snapshot(values);
 	}
@@ -54,7 +56,7 @@
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (valid) onsubmit();
+		if (isValid(values)) onsubmit();
 	}
 </script>
 
@@ -102,7 +104,7 @@
 			</label>
 		{/if}
 	</div>
-	{#if !valid && values.title.trim()}<p class="error" role="alert">{t('calendar.event.endBeforeStart')}</p>{/if}
+	{#if backwards}<p class="error" role="alert">{t('calendar.event.endBeforeStart')}</p>{/if}
 
 	{#if repeats}
 		<label class="field">
@@ -135,10 +137,10 @@
 				{/if}
 				{#if values.repeat.freq === 'monthly'}
 					<div class="field">
-						<label class="radio"><input type="radio" value="day" bind:group={values.repeat.monthly} />{t('calendar.repeat.byDate', { day: parseWall(startWall).d })}</label>
+						<label class="radio"><input type="radio" value="day" bind:group={values.repeat.monthly} />{t('calendar.repeat.byDate', { day: parseWall(startDay).d })}</label>
 						<label class="radio">
 							<input type="radio" value="weekday" bind:group={values.repeat.monthly} />
-							{t('calendar.repeat.byWeekday', { nth: t(`calendar.nth.${nthWeekday(startWall)}` as 'calendar.nth.1'), weekday: weekdayName(weekday(startWall)) })}
+							{t('calendar.repeat.byWeekday', { nth: t(`calendar.nth.${nthWeekday(startDay)}` as 'calendar.nth.1'), weekday: weekdayName(weekday(startDay)) })}
 						</label>
 					</div>
 				{/if}
@@ -151,7 +153,7 @@
 					</select>
 				</label>
 				{#if values.repeat.ends === 'until'}
-					<label class="field">{t('calendar.repeat.lastDate')}<input type="date" bind:value={values.repeat.until} min={values.startDate} /></label>
+					<label class="field">{t('calendar.repeat.lastDate')}<input type="date" bind:value={values.repeat.until} min={values.startDate} required /></label>
 				{:else if values.repeat.ends === 'count'}
 					<label class="field">{t('calendar.repeat.count')}<input type="number" min="1" max="999" bind:value={values.repeat.count} /></label>
 				{/if}
@@ -188,7 +190,7 @@
 	</div>
 
 	<div class="actions">
-		<button class="button" type="submit" disabled={!valid}>{submitLabel}</button>
+		<button class="button" type="submit" disabled={!values.title.trim() || backwards}>{submitLabel}</button>
 		<button class="button secondary" type="button" onclick={oncancel}>{t('common.cancel')}</button>
 	</div>
 </form>

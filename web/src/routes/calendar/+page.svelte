@@ -6,7 +6,7 @@
 	import { dayHeading, monthTitle, weekdayName } from '#lib/calendar/format.js';
 	import { hiddenCalendars } from '#lib/calendar/hidden.svelte.js';
 	import { nextOccurrenceAfter, occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
-	import { addDays, formatWall, parseWall, today, weekday } from '#lib/calendar/time.js';
+	import { addDays, formatWall, isWall, parseWall, today, weekday } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import { session } from '#lib/session.svelte.js';
@@ -23,7 +23,11 @@
 
 	// The view and the selected day live in the URL, so going back to the calendar restores them.
 	const view = $derived(page.url.searchParams.get('view') === 'month' ? 'month' : 'agenda');
-	const selected = $derived(page.url.searchParams.get('day') ?? today());
+	const dayParam = () => {
+		const day = page.url.searchParams.get('day')?.slice(0, 10);
+		return isWall(day) ? day : today();
+	};
+	const selected = $derived(dayParam());
 
 	function navigate(params: Record<string, string>) {
 		const query = new URLSearchParams(page.url.search);
@@ -97,7 +101,7 @@
 	// --- Month ----------------------------------------------------------------------------------
 
 	let scroller = $state<MonthScroller>();
-	let visible = $state(parseWall(page.url.searchParams.get('day') ?? today()));
+	let visible = $state(parseWall(dayParam()));
 	let range = $state({ from: today(), days: 0 });
 	const monthEvents = $derived(view === 'month' && range.days > 0 ? byDay(range.from, range.days) : new Map<string, Occurrence[]>());
 	const dayEvents = $derived(monthEvents.get(selected) ?? []);

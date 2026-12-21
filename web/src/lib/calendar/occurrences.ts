@@ -1,6 +1,6 @@
 import { RRule } from 'rrule';
 import type { components } from '../api/schema';
-import { formatWall, fromFloating, instant, parseWall, toFloating } from './time';
+import { formatWall, fromFloating, instant, isWall, parseWall, toFloating } from './time';
 
 export type CalendarEvent = components['schemas']['CalendarEvent'];
 
@@ -54,6 +54,17 @@ export function ruleOf(e: CalendarEvent): RRule | null {
 	}
 }
 
+/** One event that can't be read must not take the whole calendar down with it. */
+function eachEvent(events: CalendarEvent[], visit: (e: CalendarEvent) => void): void {
+	for (const e of events) {
+		try {
+			visit(e);
+		} catch (error) {
+			console.warn(`event ${e.id} can't be shown`, error);
+		}
+	}
+}
+
 /**
  * Every occurrence overlapping [from, to), with exceptions applied: removed dates are skipped and
  * changed occurrences replace the original ones.
@@ -64,18 +75,18 @@ export function occurrencesBetween(events: Iterable<CalendarEvent>, from: Date, 
 	const out: Occurrence[] = [];
 	const overlaps = (o: Occurrence) => o.start < to && o.end > from;
 
-	for (const e of all) {
+	eachEvent(all, (e) => {
 		const durationMs = toFloating(parseWall(e.end)).getTime() - toFloating(parseWall(e.start)).getTime();
 		if (e.recurrenceOf) {
 			const o = occurrence(e, e.start, durationMs, e.recurrenceOf, e.recurrenceId);
 			if (overlaps(o)) out.push(o);
-			continue;
+			return;
 		}
 		const rule = ruleOf(e);
 		if (!rule) {
 			const o = occurrence(e, e.start, durationMs, e.id, null);
 			if (overlaps(o)) out.push(o);
-			continue;
+			return;
 		}
 		// Floating bounds, widened so zone offsets and the event's length can't hide an overlap.
 		const after = new Date(from.getTime() - durationMs - 2 * DAY);
@@ -87,7 +98,7 @@ export function occurrencesBetween(events: Iterable<CalendarEvent>, from: Date, 
 			const o = occurrence(e, wall, durationMs, e.id, wall);
 			if (overlaps(o)) out.push(o);
 		}
-	}
+	});
 	return out.sort((a, b) => a.start.getTime() - b.start.getTime() || Number(b.allDay) - Number(a.allDay));
 }
 
@@ -97,6 +108,22 @@ export function occursAt(e: CalendarEvent, wall: string): boolean {
 	if (!rule) return e.start === wall;
 	const t = toFloating(parseWall(wall));
 	return rule.between(t, t, true).length > 0;
+}
+
+/**
+ * The occurrence of an event to show for `at` (an original start): that one, else the first one,
+ * else the event's own times, so that an existing event can always be opened.
+ */
+export function occurrenceAt(e: CalendarEvent, at: string | null): Occurrence {
+	const wanted = !e.recurrenceOf && isWall(at) ? at : e.start;
+	const find = (from: Date, to: Date) => occurrencesBetween([e], from, to);
+	const near = toFloating(parseWall(wanted)).getTime();
+	const exact = find(new Date(near - 2 * DAY), new Date(near + 2 * DAY)).find((o) => o.startWall === wanted);
+	if (exact) return exact;
+	const first = nextOccurrenceAfter([e], new Date(toFloating(parseWall(e.start)).getTime() - DAY));
+	const found = first && find(first, new Date(first.getTime() + 1))[0];
+	const length = toFloating(parseWall(e.end)).getTime() - toFloating(parseWall(e.start)).getTime();
+	return found || occurrence(e, e.start, length, e.recurrenceOf ?? e.id, e.recurrenceId ?? (e.rrule ? e.start : null));
 }
 
 /**
@@ -110,11 +137,11 @@ export function nextOccurrenceAfter(events: Iterable<CalendarEvent>, from: Date)
 	const consider = (d: Date) => {
 		if (d >= from && (!next || d < next)) next = d;
 	};
-	for (const e of all) {
+	eachEvent(all, (e) => {
 		const rule = e.recurrenceOf ? null : ruleOf(e);
 		if (!rule) {
 			consider(occurrence(e, e.start, 0, e.id, null).start);
-			continue;
+			return;
 		}
 		// Floating times differ from instants by the zone offset: start a day early, then skip
 		// removed or changed occurrences (bounded, in case a rule's remaining dates are all removed).
@@ -132,6 +159,6 @@ export function nextOccurrenceAfter(events: Iterable<CalendarEvent>, from: Date)
 				break;
 			}
 		}
-	}
+	});
 	return next;
 }

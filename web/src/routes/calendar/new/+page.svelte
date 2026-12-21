@@ -4,7 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 	import EventForm from '#lib/calendar/EventForm.svelte';
 	import { allFields, newValues, type EventValues } from '#lib/calendar/form.js';
-	import { deviceZone, today } from '#lib/calendar/time.js';
+	import { deviceZone, isWall, today } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import { session } from '#lib/session.svelte.js';
@@ -19,7 +19,8 @@
 			.filter((c) => c.canAddEvents)
 			.sort((a, b) => Number(b.canManage) - Number(a.canManage) || a.name.localeCompare(b.name))
 	);
-	const date = /^\d{4}-\d{2}-\d{2}$/.test(page.url.searchParams.get('date') ?? '') ? page.url.searchParams.get('date')! : today();
+	const day = page.url.searchParams.get('date')?.slice(0, 10);
+	const date = isWall(day) ? day : today();
 	let values = $state<EventValues | null>(null);
 
 	// The form starts once the calendars are loaded from the device.

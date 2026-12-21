@@ -48,6 +48,7 @@ New features follow this layout: SQL and permission rules in `store`, thin handl
 - Domain errors come from `store`: `ErrNotFound`, `ErrForbidden`, `ErrNotInvited`, `*ConflictError` (stable `Code` such as `last_admin`), `*InvalidError`. Handlers just return them; `server.writeDomainError` maps them to 404/403/409/400. Keep error codes stable: the web app translates them.
 - **Permissions live in `store`, only on the server.** Objects someone may not see return `ErrNotFound`, not `ErrForbidden`, so nothing leaks. Visibility of shared things goes through the audience model (`audience_entries`, `canSee`, `setAudience`); reuse it for lists and calendar.
 - **SQLite runs with a single connection.** Inside `s.inTx(...)`, use only the `tx`: touching `s.db` there deadlocks.
+- Lists in responses are never null: convert with `orEmpty` or `make` (`convert_test.go` checks it).
 - Migrations are numbered files in `server/internal/store/migrations`. Never edit one that has been merged; add a new one.
 - No global mutable state, no `init()`, no `panic` in request paths. Dependencies are passed in through constructors. Interfaces stay small and live where they are consumed.
 - HTTP hygiene: explicit timeouts on servers and clients, bounded bodies (`MaxBytesReader` is already applied to `/api`), close rows and response bodies, never log tokens, JWTs or personal data beyond what's needed to debug.
@@ -60,6 +61,8 @@ New features follow this layout: SQL and permission rules in `store`, thin handl
 - Every screen handles loading, empty and error states; show errors with `messageFor(error)`, never swallow them.
 - **Every visible string goes through `t()`/`tp()`**, with the same keys and placeholders in `en.ts` and `fr.ts` (a test enforces it). French uses proper typography (« », ’, non-breaking space before : ; ? !).
 - Mobile first: the app is used as an installed PWA on phones. Semantic HTML, labelled inputs, buttons for actions, no buttons nested in links.
+- **Data from outside a component can be anything**: a cleared date input is `''` (check with `isWall`), URL parameters are free text, and phones still hold data written by older versions. Key `{#each}` by id only for our own server's lists; address suggestions may repeat.
+- **Data kept on phones** (Dexie, cached answers): when a stored shape changes, `lib/stored.test.ts` fails and says what to do. Never clear `outbox` or `uploads`: they hold unsent changes.
 - Never use `{@html}` on user data, never hardcode URLs or secrets, clean up listeners and timers in `onMount` returns or `$effect` teardowns.
 - The service worker never caches `/api/*`; navigation is network-first so an expired Access session can reach the login page.
 
@@ -67,6 +70,7 @@ New features follow this layout: SQL and permission rules in `store`, thin handl
 
 - Code, identifiers, comments and commits in English. Few comments: explain *why*, not *what*. A short doc comment on shared utilities and exported functions is welcome.
 - Tests: table-driven where it fits. Store tests use a real SQLite database (`openTest`, the `newFamily` scenario); cover the happy path, invalid input, missing or invisible resources, and permission refusals.
+- End-to-end specs call `setUpFamily()` and open pages with `as()`: any page that throws, logs an error or shows the crash page then fails the test. `robustness.spec.ts` opens every route found in `src/routes`; give a new `[param]` its id there.
 
 ## Verification
 

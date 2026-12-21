@@ -181,6 +181,13 @@ export function applyMutation(lists: Lists, m: Mutation, me: string, now = new D
 /** The view the user sees: server snapshots with the not-yet-acknowledged changes on top. */
 export function viewOf(base: Lists, pending: Mutation[], me: string): Lists {
 	const view = cloneLists(base);
-	for (const m of pending) applyMutation(view, m, me);
+	for (const m of pending) {
+		try {
+			applyMutation(view, m, me);
+		} catch (error) {
+			// Only the preview of this change is lost: it is still sent, and the server decides.
+			console.warn(`change ${m.id} can't be previewed`, error);
+		}
+	}
 	return view;
 }

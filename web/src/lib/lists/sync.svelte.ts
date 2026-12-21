@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { api, ApiError, AuthExpiredError, OfflineError } from '../api/client';
+import { api, ApiError, AuthExpiredError, OfflineError, type SyncResponse } from '../api/client';
 import { applyCalendarMutation, cloneCalendarData, type CalendarData } from '../calendar/apply';
 import { viewOf, type ListSnapshot, type Lists, type Mutation } from './apply';
 import { localDb, type OutboxEntry, type PendingUpload, type PhotoTarget } from './db';
@@ -33,6 +33,8 @@ class ListSync {
 	private calendarBase: CalendarData = { calendars: new Map(), events: new Map() };
 	private outbox: OutboxEntry[] = [];
 	private uploads: PendingUpload[] = [];
+	private batch = BATCH;
+	private starting: Promise<void> | undefined;
 	private running = false;
 	private fetchingThumbs = false;
 	private again = false;
@@ -40,9 +42,38 @@ class ListSync {
 	private stopTriggers: (() => void) | undefined;
 
 	/** Loads the local copy, then keeps it in sync while the app is open. */
-	async start(me: string): Promise<void> {
-		if (this.me === me && this.ready) return;
-		this.me = me;
+	start(me: string): Promise<void> {
+		if (this.me !== me || !this.starting) {
+			this.me = me;
+			this.starting = this.load(me);
+		}
+		return this.starting;
+	}
+
+	private async load(me: string): Promise<void> {
+		try {
+			await this.readLocal();
+			this.refresh();
+		} catch (error) {
+			// An unreadable copy must not blank the app: fetch everything again. Unsent changes stay.
+			console.warn('the local copy is unusable, starting over', error);
+			this.base = new Map();
+			this.calendarBase = { calendars: new Map(), events: new Map() };
+			try {
+				await Promise.all([localDb.lists.clear(), localDb.calendars.clear(), localDb.events.clear()]);
+			} catch {
+				// No usable storage at all: the first sync fails too and says so.
+			}
+			this.refresh();
+		}
+		if (this.me !== me) return; // signed out, or in as someone else, meanwhile
+		this.ready = true;
+		this.watch();
+		void this.fetchThumbs(); // cached thumbnails show even if the first sync fails offline
+		void this.sync();
+	}
+
+	private async readLocal(): Promise<void> {
 		const [lists, outbox, uploads, calendars, events] = await Promise.all([
 			localDb.lists.toArray(),
 			localDb.outbox.orderBy('seq').toArray(),
@@ -50,16 +81,12 @@ class ListSync {
 			localDb.calendars.toArray(),
 			localDb.events.toArray()
 		]);
-		this.base = new Map(lists.map((l) => [l.id, l]));
-		this.calendarBase = { calendars: new Map(calendars.map((c) => [c.id, c])), events: new Map(events.map((e) => [e.id, e])) };
+		// Unsent changes first: they exist nowhere else.
 		this.outbox = outbox;
 		this.uploads = uploads.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 		for (const u of uploads) this.thumbs.set(u.id, URL.createObjectURL(u.thumb));
-		this.refresh();
-		this.ready = true;
-		this.watch();
-		void this.fetchThumbs(); // cached thumbnails show even if the first sync fails offline
-		void this.sync();
+		this.base = new Map(lists.map((l) => [l.id, l]));
+		this.calendarBase = { calendars: new Map(calendars.map((c) => [c.id, c])), events: new Map(events.map((e) => [e.id, e])) };
 	}
 
 	stop(): void {
@@ -67,6 +94,7 @@ class ListSync {
 		this.stopTriggers = undefined;
 		clearTimeout(this.pushTimer);
 		this.ready = false;
+		this.starting = undefined;
 		this.me = '';
 		this.base = new Map();
 		this.calendarBase = { calendars: new Map(), events: new Map() };
@@ -149,10 +177,24 @@ class ListSync {
 	}
 
 	private async syncOnce(): Promise<void> {
-		const sent = this.outbox.slice(0, BATCH);
+		const sent = this.outbox.slice(0, this.batch);
 		const known = [...this.base.values()].map((l) => ({ id: l.id, version: l.version }));
 		const calendars = [...this.calendarBase.calendars.values()].map((c) => ({ id: c.id, version: c.version }));
-		const res = await api.sync({ known, calendars, mutations: sent.map((e) => e.mutation) });
+		let res: SyncResponse;
+		try {
+			res = await api.sync({ known, calendars, mutations: sent.map((e) => e.mutation) });
+			this.batch = BATCH;
+		} catch (error) {
+			const refused = error instanceof ApiError && (error.status === 400 || error.status === 413);
+			if (!refused || sent.length === 0) throw error;
+			if (sent.length === 1) {
+				await api.sync({ known, calendars, mutations: [] }); // throws if the change isn't what is refused
+				await this.dropChange(sent[0].seq!);
+			}
+			this.batch = Math.ceil(sent.length / 2);
+			this.again = true;
+			return;
+		}
 
 		// Per calendar: replace everything after a full send, else merge the changes and drop
 		// the events no longer listed as visible.
@@ -187,6 +229,14 @@ class ListSync {
 		this.refresh();
 	}
 
+	/** Gives up on a change the server can't even read: it would block every later one for good. */
+	private async dropChange(seq: number): Promise<void> {
+		await localDb.outbox.delete(seq);
+		this.outbox = this.outbox.filter((e) => e.seq !== seq);
+		this.rejected++;
+		this.refresh();
+	}
+
 	private async uploadNext(): Promise<void> {
 		const u = this.uploads[0];
 		const form = new FormData();
@@ -205,7 +255,8 @@ class ListSync {
 			await api.uploadPhoto(u.id, form);
 		} catch (error) {
 			// The item or event is gone, unshared or the photo refused: retrying won't help.
-			if (!(error instanceof ApiError) || error.status >= 500) throw error;
+			// Without a code, the refusal isn't our server's and says nothing about the photo.
+			if (!(error instanceof ApiError) || !error.code || error.status >= 500 || error.status === 429) throw error;
 			accepted = false;
 		}
 		await localDb.transaction('rw', localDb.uploads, localDb.thumbs, async () => {
@@ -268,7 +319,13 @@ class ListSync {
 		const mutations = this.outbox.map((e) => e.mutation);
 		const view = viewOf(this.base, mutations, this.me);
 		const calendar = cloneCalendarData(this.calendarBase);
-		for (const m of mutations) applyCalendarMutation(calendar, m, this.me);
+		for (const m of mutations) {
+			try {
+				applyCalendarMutation(calendar, m, this.me);
+			} catch (error) {
+				console.warn(`change ${m.id} can't be previewed`, error); // still sent: the server decides
+			}
+		}
 		for (const u of this.uploads) {
 			const photo = { id: u.id, uploadedBy: this.me, width: u.width, height: u.height, createdAt: u.createdAt };
 			if ('eventId' in u) {

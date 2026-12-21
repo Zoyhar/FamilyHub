@@ -20,6 +20,11 @@ export function parseWall(v: string): Wall {
 	return { y: +m[1], m: +m[2], d: +m[3], h: m[4] ? +m[4] : 0, min: m[5] ? +m[5] : 0 };
 }
 
+/** Whether v is a complete date, or date and time: a cleared input or an edited address isn't. */
+export function isWall(v: string | null | undefined): v is string {
+	return !!v && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d)?$/.test(v);
+}
+
 export function formatWall(w: Wall, allDay: boolean): string {
 	const date = `${pad(w.y, 4)}-${pad(w.m)}-${pad(w.d)}`;
 	return allDay ? date : `${date}T${pad(w.h)}:${pad(w.min)}`;
@@ -49,8 +54,7 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 function partsIn(instant: number, zone: string): Wall & { s: number } {
 	let f = formatters.get(zone);
 	if (!f) {
-		f = new Intl.DateTimeFormat('en-US', {
-			timeZone: zone,
+		const options: Intl.DateTimeFormatOptions = {
 			hourCycle: 'h23',
 			year: 'numeric',
 			month: 'numeric',
@@ -58,7 +62,13 @@ function partsIn(instant: number, zone: string): Wall & { s: number } {
 			hour: 'numeric',
 			minute: 'numeric',
 			second: 'numeric'
-		});
+		};
+		try {
+			f = new Intl.DateTimeFormat('en-US', { ...options, timeZone: zone });
+		} catch {
+			// An older phone may not know a recently renamed zone: its own is the best guess.
+			f = new Intl.DateTimeFormat('en-US', options);
+		}
 		formatters.set(zone, f);
 	}
 	const p = Object.fromEntries(f.formatToParts(instant).map((x) => [x.type, x.value]));

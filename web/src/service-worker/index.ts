@@ -30,6 +30,11 @@ self.addEventListener('activate', (event) => {
 	);
 });
 
+// A page that was loading while this worker activated missed the claim above; see lib/pwa.svelte.ts.
+self.addEventListener('message', (event) => {
+	if (event.data === 'claim') event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener('fetch', (event) => {
 	const request = event.request;
 	if (request.method !== 'GET') return;
