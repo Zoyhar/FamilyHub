@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -21,21 +22,23 @@ const (
 )
 
 type Comment struct {
-	ID        string
-	ItemID    string
-	AuthorID  string
-	Text      string
-	CreatedAt time.Time
-	EditedAt  *time.Time
+	ID           string
+	ItemID       string
+	RecurrenceID *string // event comments: the occurrence, for a repeating event
+	AuthorID     string
+	Text         string
+	CreatedAt    time.Time
+	EditedAt     *time.Time
 }
 
 type Photo struct {
-	ID         string
-	ItemID     string
-	UploadedBy string
-	Width      int
-	Height     int
-	CreatedAt  time.Time
+	ID           string
+	ItemID       string
+	RecurrenceID *string // event photos: the occurrence, for a repeating event
+	UploadedBy   string
+	Width        int
+	Height       int
+	CreatedAt    time.Time
 }
 
 // itemAccess resolves an item to its list and what the viewer may do there; ErrNotFound if invisible.
@@ -60,33 +63,108 @@ func hiddenFrom(a listAccess, viewer, author string) bool {
 	return a.isRecipient && author != viewer
 }
 
-// feedbackTarget loads the item and author of a comment or photo, checking the viewer may see it.
-func feedbackTarget(ctx context.Context, tx *sql.Tx, viewer, query, id string) (string, string, listAccess, error) {
-	var itemID, author string
-	err := tx.QueryRowContext(ctx, query, id, objectListItem).Scan(&itemID, &author)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", listAccess{}, ErrNotFound
-	}
-	if err != nil {
-		return "", "", listAccess{}, err
-	}
-	listID, a, err := itemAccess(ctx, tx, viewer, itemID)
-	if err != nil {
-		return "", "", listAccess{}, err
-	}
-	if hiddenFrom(a, viewer, author) {
-		return "", "", listAccess{}, ErrNotFound
-	}
-	return listID, author, a, nil
+// target is what a comment or photo hangs on, as one viewer may use it: a list item, a one-off event,
+// or one occurrence of a repeating event ("<series id>/<occurrence start>").
+type target struct {
+	objectType, objectID string
+	canModerate          bool // may delete what others posted
+	hidden               func(author string) bool
+	touch                func(ctx context.Context, tx *sql.Tx) error
 }
 
-const (
-	commentTargetSQL = `SELECT object_id, author_id FROM comments WHERE id = ? AND object_type = ?`
-	photoTargetSQL   = `SELECT object_id, uploaded_by FROM photos WHERE id = ? AND object_type = ?`
-)
+func eventObjectID(eventID, recurrenceID string) string {
+	if recurrenceID == "" {
+		return eventID
+	}
+	return eventID + "/" + recurrenceID
+}
+
+func (s *Store) resolveTarget(ctx context.Context, tx *sql.Tx, viewer, objectType, objectID string) (target, error) {
+	switch objectType {
+	case objectListItem:
+		listID, a, err := itemAccess(ctx, tx, viewer, objectID)
+		if err != nil {
+			return target{}, err
+		}
+		return target{
+			objectType:  objectType,
+			objectID:    objectID,
+			canModerate: a.canManage,
+			hidden:      func(author string) bool { return hiddenFrom(a, viewer, author) },
+			touch:       func(ctx context.Context, tx *sql.Tx) error { return s.touchList(ctx, tx, listID) },
+		}, nil
+	case objectEvent:
+		eventID, recurrenceID, _ := strings.Cut(objectID, "/")
+		e, err := loadEvent(ctx, tx, viewer, eventID)
+		if err != nil {
+			return target{}, err
+		}
+		if e.isOverride {
+			return target{}, invalid("comment on a changed occurrence through its series and recurrenceId")
+		}
+		if recurrenceID != "" {
+			if !e.rrule.Valid {
+				return target{}, invalid("recurrenceId is only for repeating events")
+			}
+			if err := occursIn(e, recurrenceID); err != nil {
+				return target{}, err
+			}
+		}
+		return target{
+			objectType:  objectType,
+			objectID:    eventObjectID(e.id, recurrenceID),
+			canModerate: e.calendarOwner == viewer,
+			hidden:      func(string) bool { return false },
+			// The series carries its occurrences' comments and photos: re-send it.
+			touch: func(ctx context.Context, tx *sql.Tx) error {
+				v, err := nextVersion(ctx, tx)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE events SET version = ? WHERE id = ?`, v, e.id); err != nil {
+					return err
+				}
+				return touchCalendar(ctx, tx, e.calendarID, v)
+			},
+		}, nil
+	}
+	return target{}, ErrNotFound
+}
+
+// newTarget is where a new comment or photo goes: a list item, or an event (occurrence).
+func (s *Store) newTarget(ctx context.Context, tx *sql.Tx, viewer, itemID, eventID, recurrenceID string) (target, error) {
+	switch {
+	case itemID != "" && eventID == "" && recurrenceID == "":
+		return s.resolveTarget(ctx, tx, viewer, objectListItem, itemID)
+	case eventID != "" && itemID == "":
+		return s.resolveTarget(ctx, tx, viewer, objectEvent, eventObjectID(eventID, recurrenceID))
+	}
+	return target{}, invalid("set either itemId, or eventId with an optional recurrenceId")
+}
+
+// existingTarget finds what a comment or photo hangs on and who posted it, checking viewer may see it.
+func (s *Store) existingTarget(ctx context.Context, tx *sql.Tx, viewer, table, authorColumn, id string) (target, string, error) {
+	var objectType, objectID, author string
+	err := tx.QueryRowContext(ctx, `SELECT object_type, object_id, `+authorColumn+` FROM `+table+` WHERE id = ?`, id).
+		Scan(&objectType, &objectID, &author)
+	if errors.Is(err, sql.ErrNoRows) {
+		return target{}, "", ErrNotFound
+	}
+	if err != nil {
+		return target{}, "", err
+	}
+	t, err := s.resolveTarget(ctx, tx, viewer, objectType, objectID)
+	if err != nil {
+		return target{}, "", err
+	}
+	if t.hidden(author) {
+		return target{}, "", ErrNotFound
+	}
+	return t, author, nil
+}
 
 func (s *Store) addComment(ctx context.Context, tx *sql.Tx, actor string, m Mutation) error {
-	listID, _, err := itemAccess(ctx, tx, actor, m.ItemID)
+	t, err := s.newTarget(ctx, tx, actor, m.ItemID, m.EventID, m.RecurrenceID)
 	if err != nil {
 		return err
 	}
@@ -104,14 +182,14 @@ func (s *Store) addComment(ctx context.Context, tx *sql.Tx, actor string, m Muta
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO comments (id, object_type, object_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		m.TargetID, objectListItem, m.ItemID, actor, text, s.now().Format(timeLayout)); err != nil {
+		m.TargetID, t.objectType, t.objectID, actor, text, s.now().Format(timeLayout)); err != nil {
 		return err
 	}
-	return s.touchList(ctx, tx, listID)
+	return t.touch(ctx, tx)
 }
 
 func (s *Store) editComment(ctx context.Context, tx *sql.Tx, actor string, m Mutation) error {
-	listID, author, _, err := feedbackTarget(ctx, tx, actor, commentTargetSQL, m.TargetID)
+	t, author, err := s.existingTarget(ctx, tx, actor, "comments", "author_id", m.TargetID)
 	if err != nil {
 		return err
 	}
@@ -129,79 +207,83 @@ func (s *Store) editComment(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		text, s.now().Format(timeLayout), m.TargetID); err != nil {
 		return err
 	}
-	return s.touchList(ctx, tx, listID)
+	return t.touch(ctx, tx)
 }
 
-// deleteFeedback removes a comment or photo: its author may, and so may the list's owner.
-func (s *Store) deleteFeedback(ctx context.Context, tx *sql.Tx, actor, targetSQL, table, id string) error {
-	listID, author, a, err := feedbackTarget(ctx, tx, actor, targetSQL, id)
+// deleteFeedback removes a comment or photo: its author may, and so may the list's or calendar's owner.
+func (s *Store) deleteFeedback(ctx context.Context, tx *sql.Tx, actor, table, authorColumn, id string) error {
+	t, author, err := s.existingTarget(ctx, tx, actor, table, authorColumn, id)
 	if err != nil {
 		return err
 	}
-	if author != actor && !a.canManage {
+	if author != actor && !t.canModerate {
 		return ErrForbidden
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, id); err != nil {
 		return err
 	}
-	return s.touchList(ctx, tx, listID)
+	return t.touch(ctx, tx)
 }
 
 // PhotoInput describes an uploaded photo; the files are stored by the caller under the photo id.
+// It goes on a list item, or on an event (one occurrence of it when RecurrenceID is set).
 type PhotoInput struct {
-	ID     string
-	ItemID string
-	Width  int
-	Height int
+	ID           string
+	ItemID       string
+	EventID      string
+	RecurrenceID string
+	Width        int
+	Height       int
 }
 
-// CheckPhotoUpload tells whether actor may store photo in.ID on in.ItemID, before any file is
+// CheckPhotoUpload tells whether actor may store photo in.ID where it says, before any file is
 // written. A replay of the actor's own upload returns the stored photo, and its files must be left alone.
 func (s *Store) CheckPhotoUpload(ctx context.Context, actor string, in PhotoInput) (*Photo, error) {
 	var existing *Photo
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		existing, err = s.checkPhoto(ctx, tx, actor, in)
+		existing, _, err = s.checkPhoto(ctx, tx, actor, in)
 		return err
 	})
 	return existing, err
 }
 
-func (s *Store) checkPhoto(ctx context.Context, tx *sql.Tx, actor string, in PhotoInput) (*Photo, error) {
-	if !idPattern.MatchString(in.ID) || !idPattern.MatchString(in.ItemID) {
-		return nil, invalid("not a valid id")
+func (s *Store) checkPhoto(ctx context.Context, tx *sql.Tx, actor string, in PhotoInput) (*Photo, target, error) {
+	if !idPattern.MatchString(in.ID) {
+		return nil, target{}, invalid("not a valid id")
 	}
 	if in.Width < 1 || in.Height < 1 || in.Width > maxPhotoSide || in.Height > maxPhotoSide {
-		return nil, invalid("photos are at most 2048 pixels on each side")
+		return nil, target{}, invalid("photos are at most 2048 pixels on each side")
 	}
-	if _, _, err := itemAccess(ctx, tx, actor, in.ItemID); err != nil {
-		return nil, err
+	t, err := s.newTarget(ctx, tx, actor, in.ItemID, in.EventID, in.RecurrenceID)
+	if err != nil {
+		return nil, target{}, err
 	}
-	p, err := photoByID(ctx, tx, in.ID)
+	p, objectType, objectID, err := photoByID(ctx, tx, in.ID)
 	switch {
-	case err == nil && p.UploadedBy == actor && p.ItemID == in.ItemID:
-		return &p, nil
+	case err == nil && p.UploadedBy == actor && objectType == t.objectType && objectID == t.objectID:
+		return &p, t, nil
 	case err == nil:
-		return nil, conflict("already_exists", "a photo with this id already exists")
+		return nil, target{}, conflict("already_exists", "a photo with this id already exists")
 	case !errors.Is(err, ErrNotFound):
-		return nil, err
+		return nil, target{}, err
 	}
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM photos WHERE object_type = ? AND object_id = ?`,
-		objectListItem, in.ItemID).Scan(&count); err != nil {
-		return nil, err
+		t.objectType, t.objectID).Scan(&count); err != nil {
+		return nil, target{}, err
 	}
 	if count >= MaxItemPhotos {
-		return nil, conflict("too_many_photos", "an item holds at most 20 photos")
+		return nil, target{}, conflict("too_many_photos", "an item or event holds at most 20 photos")
 	}
-	return nil, nil
+	return nil, t, nil
 }
 
 // AddPhoto records a photo whose files are already stored; it re-checks everything CheckPhotoUpload did.
 func (s *Store) AddPhoto(ctx context.Context, actor string, in PhotoInput) (Photo, error) {
 	var out Photo
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		existing, err := s.checkPhoto(ctx, tx, actor, in)
+		existing, t, err := s.checkPhoto(ctx, tx, actor, in)
 		if err != nil {
 			return err
 		}
@@ -212,15 +294,11 @@ func (s *Store) AddPhoto(ctx context.Context, actor string, in PhotoInput) (Phot
 		now := s.now().Truncate(time.Millisecond).UTC()
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO photos (id, object_type, object_id, uploaded_by, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			in.ID, objectListItem, in.ItemID, actor, in.Width, in.Height, now.Format(timeLayout)); err != nil {
-			return err
-		}
-		listID, _, err := itemList(ctx, tx, in.ItemID)
-		if err != nil {
+			in.ID, t.objectType, t.objectID, actor, in.Width, in.Height, now.Format(timeLayout)); err != nil {
 			return err
 		}
 		out = Photo{ID: in.ID, ItemID: in.ItemID, UploadedBy: actor, Width: in.Width, Height: in.Height, CreatedAt: now}
-		return s.touchList(ctx, tx, listID)
+		return t.touch(ctx, tx)
 	})
 	return out, err
 }
@@ -228,27 +306,31 @@ func (s *Store) AddPhoto(ctx context.Context, actor string, in PhotoInput) (Phot
 // CanSeePhoto returns ErrNotFound unless viewer may download the photo.
 func (s *Store) CanSeePhoto(ctx context.Context, viewer, photoID string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		_, _, _, err := feedbackTarget(ctx, tx, viewer, photoTargetSQL, photoID)
+		_, _, err := s.existingTarget(ctx, tx, viewer, "photos", "uploaded_by", photoID)
 		return err
 	})
 }
 
-func photoByID(ctx context.Context, q querier, id string) (Photo, error) {
+func photoByID(ctx context.Context, q querier, id string) (Photo, string, string, error) {
 	var (
-		p       Photo
-		created string
+		p                    Photo
+		objectType, objectID string
+		created              string
 	)
 	err := q.QueryRowContext(ctx,
-		`SELECT id, object_id, uploaded_by, width, height, created_at FROM photos WHERE id = ? AND object_type = ?`,
-		id, objectListItem).Scan(&p.ID, &p.ItemID, &p.UploadedBy, &p.Width, &p.Height, &created)
+		`SELECT id, object_type, object_id, uploaded_by, width, height, created_at FROM photos WHERE id = ?`, id).
+		Scan(&p.ID, &objectType, &objectID, &p.UploadedBy, &p.Width, &p.Height, &created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Photo{}, ErrNotFound
+		return Photo{}, "", "", ErrNotFound
 	}
 	if err != nil {
-		return Photo{}, err
+		return Photo{}, "", "", err
+	}
+	if objectType == objectListItem {
+		p.ItemID = objectID
 	}
 	p.CreatedAt, err = parseTime(created)
-	return p, err
+	return p, objectType, objectID, err
 }
 
 // TakeMediaTrash returns up to limit keys of deleted photos and forgets them; the caller removes the files.

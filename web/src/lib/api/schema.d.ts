@@ -376,6 +376,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/places/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Addresses matching what the user typed, for an event's place. */
+        get: operations["suggestPlaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/places/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Address and position of a suggestion that came without them. */
+        get: operations["placeDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/photos/{photoId}": {
         parameters: {
             query?: never;
@@ -589,8 +623,13 @@ export interface components {
             targetId: string;
             /** @description createItem only. */
             listId?: string;
-            /** @description addComment only. */
+            /** @description addComment on a list item. */
             itemId?: string;
+            /** @description addComment on an event; with recurrenceId for one occurrence of a repeating event. */
+            eventId?: string;
+            place?: components["schemas"]["Place"];
+            /** @description updateEvent; removes the event's place. */
+            clearPlace?: boolean;
             /** @description createEvent; updateEvent to move an event (creator only). */
             calendarId?: string;
             /** @description Calendar colour, "#rrggbb". */
@@ -612,7 +651,10 @@ export interface components {
             customAudience?: boolean;
             /** @description createEvent of a changed single occurrence; the series it belongs to. */
             recurrenceOf?: string;
-            /** @description The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence. */
+            /**
+             * @description The original start of the occurrence (same format as start), for createEvent with recurrenceOf,
+             *     excludeOccurrence, and addComment on an occurrence.
+             */
             recurrenceId?: string;
             kind?: components["schemas"]["ListKind"];
             title?: string;
@@ -698,9 +740,14 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        /** @description Both images are JPEG, resized and stripped of metadata by the client. */
+        /**
+         * @description Both images are JPEG, resized and stripped of metadata by the client. Set itemId for a list item,
+         *     or eventId (plus recurrenceId for one occurrence of a repeating event).
+         */
         PhotoUpload: {
-            itemId: string;
+            itemId?: string;
+            eventId?: string;
+            recurrenceId?: string;
             width: number;
             height: number;
             /**
@@ -760,6 +807,62 @@ export interface components {
             canDelete: boolean;
             /** @description May change who sees it or move it to another calendar. */
             canShare: boolean;
+            place?: components["schemas"]["Place"];
+            /** @description Comments on this event, or on any occurrence of this series (see recurrenceId). */
+            comments: components["schemas"]["EventComment"][];
+            photos: components["schemas"]["EventPhoto"][];
+        };
+        /** @description A located address; `location` holds the name shown for it. */
+        Place: {
+            /** @description Provider-prefixed id, "google:…" or "osm:…". */
+            id: string;
+            address: string;
+            lat: number;
+            lng: number;
+        };
+        EventComment: {
+            id: string;
+            /** @description The occurrence it belongs to; null for a one-off event. */
+            recurrenceId: string | null;
+            authorId: string;
+            text: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+        };
+        EventPhoto: {
+            id: string;
+            recurrenceId: string | null;
+            uploadedBy: string;
+            width: number;
+            height: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        UploadedPhoto: {
+            id: string;
+            uploadedBy: string;
+            width: number;
+            height: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        PlaceSuggestion: {
+            id: string;
+            /** @description The place's name, kept as the event's location. */
+            label: string;
+            secondary: string;
+            /** @description Set when complete; otherwise fetch /places/details with the same session. */
+            place?: components["schemas"]["Place"];
+        };
+        PlaceSuggestions: {
+            /**
+             * @description Shown as attribution under the results.
+             * @enum {string}
+             */
+            provider: "google" | "osm" | "none";
+            suggestions: components["schemas"]["PlaceSuggestion"][];
         };
         SyncResponse: {
             /** @description Visible calendars that changed since the device's version. */
@@ -771,6 +874,24 @@ export interface components {
         };
     };
     responses: {
+        /** @description Too many requests in the last minute. */
+        TooManyRequests: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A service the request depends on is unavailable. */
+        Unavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Missing or invalid identity. */
         Unauthorized: {
             headers: {
@@ -1543,6 +1664,60 @@ export interface operations {
             400: components["responses"]["BadRequest"];
         };
     };
+    suggestPlaces: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description One id per search (a UUID); Google bills per session. */
+                session?: string;
+                lang?: "fr" | "en";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions, possibly none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSuggestions"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    placeDetails: {
+        parameters: {
+            query: {
+                id: string;
+                session?: string;
+                lang?: "fr" | "en";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The place. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getPhoto: {
         parameters: {
             query?: {
@@ -1590,7 +1765,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Photo"];
+                    "application/json": components["schemas"]["UploadedPhoto"];
                 };
             };
             400: components["responses"]["BadRequest"];

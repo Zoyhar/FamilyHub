@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.6.0
+  version: 0.7.0
   license:
     name: MIT
 servers:
@@ -527,6 +527,76 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /places/suggestions:
+    get:
+      operationId: suggestPlaces
+      summary: Addresses matching what the user typed, for an event's place.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 200
+        - name: session
+          in: query
+          description: One id per search (a UUID); Google bills per session.
+          schema:
+            type: string
+            maxLength: 36
+        - name: lang
+          in: query
+          schema:
+            type: string
+            enum: [fr, en]
+      responses:
+        "200":
+          description: Suggestions, possibly none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaceSuggestions"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /places/details:
+    get:
+      operationId: placeDetails
+      summary: Address and position of a suggestion that came without them.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 300
+        - name: session
+          in: query
+          schema:
+            type: string
+            maxLength: 36
+        - name: lang
+          in: query
+          schema:
+            type: string
+            enum: [fr, en]
+      responses:
+        "200":
+          description: The place.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Place"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
   /photos/{photoId}:
     parameters:
       - $ref: "#/components/parameters/PhotoId"
@@ -545,7 +615,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Photo"
+                $ref: "#/components/schemas/UploadedPhoto"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -623,6 +693,18 @@ components:
         type: string
 
   responses:
+    TooManyRequests:
+      description: Too many requests in the last minute.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: A service the request depends on is unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Unauthorized:
       description: Missing or invalid identity.
       content:
@@ -1035,7 +1117,15 @@ components:
           description: createItem only.
         itemId:
           type: string
-          description: addComment only.
+          description: addComment on a list item.
+        eventId:
+          type: string
+          description: addComment on an event; with recurrenceId for one occurrence of a repeating event.
+        place:
+          $ref: "#/components/schemas/Place"
+        clearPlace:
+          type: boolean
+          description: updateEvent; removes the event's place.
         calendarId:
           type: string
           description: createEvent; updateEvent to move an event (creator only).
@@ -1074,7 +1164,9 @@ components:
           description: createEvent of a changed single occurrence; the series it belongs to.
         recurrenceId:
           type: string
-          description: The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence.
+          description: |
+            The original start of the occurrence (same format as start), for createEvent with recurrenceOf,
+            excludeOccurrence, and addComment on an occurrence.
         kind:
           $ref: "#/components/schemas/ListKind"
         title:
@@ -1257,10 +1349,16 @@ components:
 
     PhotoUpload:
       type: object
-      description: Both images are JPEG, resized and stripped of metadata by the client.
-      required: [itemId, width, height, photo, thumb]
+      description: |
+        Both images are JPEG, resized and stripped of metadata by the client. Set itemId for a list item,
+        or eventId (plus recurrenceId for one occurrence of a repeating event).
+      required: [width, height, photo, thumb]
       properties:
         itemId:
+          type: string
+        eventId:
+          type: string
+        recurrenceId:
           type: string
         width:
           type: integer
@@ -1315,7 +1413,7 @@ components:
 
     CalendarEvent:
       type: object
-      required: [id, calendarId, title, notes, location, start, end, allDay, timeZone, rrule, exdates, recurrenceOf, recurrenceId, participants, customAudience, audience, createdBy, updatedAt, canDelete, canShare]
+      required: [id, calendarId, title, notes, location, start, end, allDay, timeZone, rrule, exdates, recurrenceOf, recurrenceId, participants, customAudience, audience, createdBy, updatedAt, canDelete, canShare, comments, photos]
       properties:
         id:
           type: string
@@ -1368,6 +1466,117 @@ components:
         canShare:
           type: boolean
           description: May change who sees it or move it to another calendar.
+        place:
+          $ref: "#/components/schemas/Place"
+        comments:
+          type: array
+          description: Comments on this event, or on any occurrence of this series (see recurrenceId).
+          items:
+            $ref: "#/components/schemas/EventComment"
+        photos:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventPhoto"
+
+    Place:
+      type: object
+      description: A located address; `location` holds the name shown for it.
+      required: [id, address, lat, lng]
+      properties:
+        id:
+          type: string
+          description: Provider-prefixed id, "google:…" or "osm:…".
+        address:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+
+    EventComment:
+      type: object
+      required: [id, recurrenceId, authorId, text, createdAt, editedAt]
+      properties:
+        id:
+          type: string
+        recurrenceId:
+          type: string
+          nullable: true
+          description: The occurrence it belongs to; null for a one-off event.
+        authorId:
+          type: string
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        editedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    EventPhoto:
+      type: object
+      required: [id, recurrenceId, uploadedBy, width, height, createdAt]
+      properties:
+        id:
+          type: string
+        recurrenceId:
+          type: string
+          nullable: true
+        uploadedBy:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    UploadedPhoto:
+      type: object
+      required: [id, uploadedBy, width, height, createdAt]
+      properties:
+        id:
+          type: string
+        uploadedBy:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    PlaceSuggestion:
+      type: object
+      required: [id, label, secondary]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+          description: The place's name, kept as the event's location.
+        secondary:
+          type: string
+        place:
+          $ref: "#/components/schemas/Place"
+          description: Set when complete; otherwise fetch /places/details with the same session.
+
+    PlaceSuggestions:
+      type: object
+      required: [provider, suggestions]
+      properties:
+        provider:
+          type: string
+          enum: [google, osm, none]
+          description: Shown as attribution under the results.
+        suggestions:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlaceSuggestion"
 
     SyncResponse:
       type: object
