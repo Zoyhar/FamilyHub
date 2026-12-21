@@ -8,7 +8,7 @@ import (
 	"github.com/Zoyhar/FamilyHub/server/internal/id"
 )
 
-func withColor(c string) func(*Mutation)  { return func(m *Mutation) { m.Color = &c } }
+func withColor(c string) func(*Mutation)   { return func(m *Mutation) { m.Color = &c } }
 func inCalendar(id string) func(*Mutation) { return func(m *Mutation) { m.CalendarID = id } }
 func at(start, end string) func(*Mutation) {
 	return func(m *Mutation) {
@@ -144,7 +144,7 @@ func TestCalendarRights(t *testing.T) {
 		{"member can't delete", f.bob, mut(MutationDeleteEvent, event), "rejected:forbidden"},
 		{"member can't reshare", f.bob, mut(MutationUpdateEvent, event, visibleTo()), "rejected:forbidden"},
 		{"member can't move", f.bob, mut(MutationUpdateEvent, event, inCalendar(personal)), "rejected:forbidden"},
-		{"member adds", f.gina, mut(MutationCreateEvent, id.New(), inCalendar(family), withTitle("Gina"), at("2027-02-01", "2027-02-01")), "rejected:invalid_request"},
+		{"dates need allDay", f.gina, mut(MutationCreateEvent, id.New(), inCalendar(family), withTitle("Gina"), at("2027-02-01", "2027-02-01")), "rejected:invalid_request"},
 		{"outsider", f.carol, mut(MutationCreateEvent, id.New(), inCalendar(family), withTitle("X"), at("2027-01-10T10:00", "2027-01-10T11:00")), "rejected:not_found"},
 		{"participant can't add", f.bob, mut(MutationCreateEvent, id.New(), inCalendar(personal), withTitle("X"), at("2027-01-10T10:00", "2027-01-10T11:00")), "rejected:forbidden"},
 		{"member can't rename calendar", f.bob, mut(MutationUpdateCalendar, family, withTitle("Mine")), "rejected:forbidden"},
