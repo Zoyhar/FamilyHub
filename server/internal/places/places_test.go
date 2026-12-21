@@ -89,6 +89,7 @@ func TestPhotonSuggest(t *testing.T) {
 			 "street":"Avenue Edison","housenumber":"1","postcode":"1300","city":"Wavre","country":"Belgique"}},
 			{"geometry":{"coordinates":[4.35,50.85]},"properties":{"osm_type":"N","osm_id":7,
 			 "street":"Rue Neuve","postcode":"1000","city":"Bruxelles","country":"Belgique"}},
+			{"geometry":{"coordinates":[4.6,50.71]},"properties":{"osm_type":"W","osm_id":42,"name":"Hall omnisports"}},
 			{"geometry":{"coordinates":[]},"properties":{"osm_type":"N","osm_id":8,"name":"Broken"}}]}`)
 	}))
 	defer srv.Close()

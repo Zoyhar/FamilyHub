@@ -120,7 +120,7 @@
 	{#if open}
 		<div class="popup">
 			<ul id={listId} role="listbox" aria-label={t('calendar.place.suggestions')}>
-				{#each suggestions as s, i (s.id)}
+				{#each suggestions as s, i (i)}
 					<li id="{listId}-{i}" role="option" aria-selected={i === active}>
 						<button type="button" tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => pick(s)}>
 							<span class="label">{s.label}</span>

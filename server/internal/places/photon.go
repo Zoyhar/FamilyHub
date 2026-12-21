@@ -72,6 +72,7 @@ func (p *Photon) Suggest(ctx context.Context, query, _, lang string) ([]Suggesti
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	out := []Suggestion{}
+	seen := map[string]bool{}
 	for _, f := range body.Features {
 		pr := f.Properties
 		if len(f.Geometry.Coordinates) != 2 || pr.OSMType == "" {
@@ -88,6 +89,11 @@ func (p *Photon) Suggest(ctx context.Context, query, _, lang string) ([]Suggesti
 			continue
 		}
 		id := "osm:" + pr.OSMType + strconv.FormatInt(pr.OSMID, 10)
+		// Photon can return one OpenStreetMap object several times.
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		out = append(out, Suggestion{
 			ID:        id,
 			Label:     label,
