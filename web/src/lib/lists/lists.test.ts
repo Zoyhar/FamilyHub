@@ -59,7 +59,9 @@ function base(): Lists {
 		items: [
 			{ id: 'i1', text: 'Lego', checked: false, position: 'V', assigneeId: null, dueDate: null, archived: false, createdBy: other, updatedAt: '' }
 		],
-		reservations: []
+		reservations: [],
+		comments: [],
+		photos: [{ id: 'p1', itemId: 'i1', uploadedBy: other, width: 10, height: 10, createdAt: '' }]
 	};
 	return new Map([[list.id, list]]);
 }
@@ -104,5 +106,33 @@ describe('viewOf', () => {
 	it('ignores changes to lists that are gone', () => {
 		const lists = viewOf(base(), [m('deleteList', 'L'), m('updateItem', 'i1', { text: 'x' })], me);
 		expect(lists.size).toBe(0);
+	});
+
+	it('adds, edits and deletes comments offline', () => {
+		const view = viewOf(
+			base(),
+			[
+				m('addComment', 'c1', { itemId: 'i1', text: ' Taille M ' }),
+				m('addComment', 'c2', { itemId: 'i1', text: 'Rouge' }),
+				m('editComment', 'c1', { text: 'Taille L' }),
+				m('deleteComment', 'c2'),
+				m('addComment', 'c3', { itemId: 'gone', text: 'x' })
+			],
+			me
+		);
+		const comments = view.get('L')?.comments ?? [];
+		expect(comments).toHaveLength(1);
+		expect(comments[0]).toMatchObject({ id: 'c1', text: 'Taille L', authorId: me });
+		expect(comments[0].editedAt).not.toBeNull();
+	});
+
+	it('drops the photos and comments of a deleted item', () => {
+		const view = viewOf(base(), [m('addComment', 'c1', { itemId: 'i1', text: 'x' }), m('deleteItem', 'i1')], me);
+		expect(view.get('L')?.photos).toEqual([]);
+		expect(view.get('L')?.comments).toEqual([]);
+	});
+
+	it('deletes photos', () => {
+		expect(viewOf(base(), [m('deletePhoto', 'p1')], me).get('L')?.photos).toEqual([]);
 	});
 });

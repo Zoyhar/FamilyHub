@@ -17,6 +17,8 @@ export type RelationType = Schemas['RelationType'];
 export type ApiErrorBody = Schemas['Error'];
 export type SyncRequest = Schemas['SyncRequest'];
 export type SyncResponse = Schemas['SyncResponse'];
+export type Photo = Schemas['Photo'];
+export type Comment = Schemas['Comment'];
 
 const BASE = '/api/v1';
 const CACHE_PREFIX = 'familyhub.cache:';
@@ -55,19 +57,15 @@ export function onAuthExpired(listener: Listener): () => void {
 	return () => authExpiredListeners.delete(listener);
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}): Promise<Response> {
 	let response: Response;
 	try {
 		response = await fetch(BASE + path, {
 			method,
 			credentials: 'same-origin',
-			// Access redirects expired sessions to another origin; following it would only yield a CORS error.
 			redirect: 'manual',
-			headers: {
-				Accept: 'application/json',
-				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-			},
-			body: body === undefined ? undefined : JSON.stringify(body)
+			headers: { Accept: 'application/json', ...headers },
+			body
 		});
 	} catch {
 		throw new OfflineError();
@@ -81,6 +79,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		const errorBody = (await response.json().catch(() => null)) as ApiErrorBody | null;
 		throw new ApiError(response.status, errorBody);
 	}
+	return response;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+	const response =
+		body === undefined
+			? await send(method, path)
+			: await send(method, path, JSON.stringify(body), { 'Content-Type': 'application/json' });
 	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;
 }
@@ -161,5 +167,16 @@ export const api = {
 	clearRelation: (id: string) => request<void>('DELETE', `/people/${id}/relation`),
 	addGuardian: (id: string, userId: string) => request<Person>('POST', `/people/${id}/guardians`, { userId }),
 
-	sync: (body: SyncRequest) => request<SyncResponse>('POST', '/sync', body)
+	sync: (body: SyncRequest) => request<SyncResponse>('POST', '/sync', body),
+
+	/** Form fields itemId, width, height and the JPEG files photo and thumb; replays are no-ops. */
+	uploadPhoto: async (id: string, form: FormData) =>
+		(await (await send('PUT', `/photos/${encodeURIComponent(id)}`, form)).json()) as Photo,
+	photoThumb: async (id: string) =>
+		(await send('GET', `/photos/${encodeURIComponent(id)}?size=thumb`, undefined, { Accept: 'image/jpeg' })).blob()
 };
+
+/** Address of a full-size photo, for an <img> shown while online. */
+export function photoUrl(id: string): string {
+	return `${BASE}/photos/${encodeURIComponent(id)}`;
+}

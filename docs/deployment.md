@@ -45,7 +45,7 @@ On UGREEN NAS you can also paste the compose file into **Docker → Project → 
 
 **Reusing an existing cloudflared container:** drop the `cloudflared` service and `CF_TUNNEL_TOKEN`, attach `familyhub` to the Docker network your `cloudflared` already uses (declared as `external: true`), and point the tunnel's public hostname to `http://familyhub:8080`. Port 8080 is inside the container only and doesn't clash with other containers, since nothing is published on the NAS.
 
-The `data` folder holds `familyhub.db` (SQLite). Include it in your NAS backups; stopping the container is not required, but back up the `-wal` file alongside it.
+The `data` folder holds `familyhub.db` (SQLite) and `media/` (list photos, already resized to 2048 px). Include the whole folder in your NAS backups; stopping the container is not required, but back up the `-wal` file alongside the database.
 
 ## 4. Install the app on phones
 

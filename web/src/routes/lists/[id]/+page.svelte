@@ -24,12 +24,20 @@
 	const open = $derived(sorted.filter((i) => !i.archived && (isGift || !i.checked)));
 	const ticked = $derived(isGift ? [] : sorted.filter((i) => i.checked));
 	const archived = $derived(sorted.filter((i) => i.archived));
+	const commentCounts = $derived(countBy(list?.comments ?? []));
+	const photoCounts = $derived(countBy(list?.photos ?? []));
 	const assignable = $derived(people.list.filter((p) => p.id !== me));
 	const today = new Date().toISOString().slice(0, 10);
 
 	$effect(() => {
 		people.load();
 	});
+
+	function countBy(entries: { itemId: string }[]): Map<string, number> {
+		const counts = new Map<string, number>();
+		for (const e of entries) counts.set(e.itemId, (counts.get(e.itemId) ?? 0) + 1);
+		return counts;
+	}
 
 	// --- Adding and editing -------------------------------------------------------------------
 
@@ -286,6 +294,15 @@
 						</span>
 					{/if}
 				</button>
+				<a class="details" href="/lists/{list?.id}/items/{item.id}" aria-label={t('lists.details', { text: item.text })}>
+					{#if commentCounts.get(item.id)}
+						<span title={tp('lists.commentCount', commentCounts.get(item.id)!)}><Icon name="comment" size={16} />{commentCounts.get(item.id)}</span>
+					{/if}
+					{#if photoCounts.get(item.id)}
+						<span title={tp('lists.photoCount', photoCounts.get(item.id)!)}><Icon name="camera" size={16} />{photoCounts.get(item.id)}</span>
+					{/if}
+					<Icon name="chevron" size={18} />
+				</a>
 				{#if isGift && list?.canReserve}
 					{@const by = reservedBy.get(item.id)}
 					{#if by === me}
@@ -466,6 +483,25 @@
 	.overdue {
 		color: var(--accent);
 		font-weight: 600;
+	}
+
+	.details {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		min-width: 36px;
+		min-height: 44px;
+		justify-content: flex-end;
+		color: var(--text-muted);
+		font-size: 13px;
+		text-decoration: none;
+	}
+
+	.details span {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
 	}
 
 	.reserved {

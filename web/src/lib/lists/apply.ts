@@ -4,6 +4,8 @@ export type ListSnapshot = components['schemas']['ListSnapshot'];
 export type ListItem = components['schemas']['ListItem'];
 export type Mutation = components['schemas']['Mutation'];
 export type ListKind = components['schemas']['ListKind'];
+export type Comment = components['schemas']['Comment'];
+export type Photo = components['schemas']['Photo'];
 
 export type Lists = Map<string, ListSnapshot>;
 
@@ -12,13 +14,28 @@ function cloneList(l: ListSnapshot): ListSnapshot {
 		...l,
 		audience: [...l.audience],
 		items: l.items.map((it) => ({ ...it })),
-		reservations: l.reservations.map((r) => ({ ...r }))
+		reservations: l.reservations.map((r) => ({ ...r })),
+		comments: l.comments.map((c) => ({ ...c })),
+		photos: l.photos.map((p) => ({ ...p }))
 	};
 }
 
 /** Deep enough copy that applying mutations never touches the stored snapshots. */
 export function cloneLists(lists: Lists): Lists {
 	return new Map([...lists].map(([id, l]) => [id, cloneList(l)]));
+}
+
+function dropFeedback(list: ListSnapshot, itemId: string): void {
+	list.comments = list.comments.filter((c) => c.itemId !== itemId);
+	list.photos = list.photos.filter((p) => p.itemId !== itemId);
+}
+
+function findFeedback<K extends 'comments' | 'photos'>(lists: Lists, key: K, id: string): { list: ListSnapshot; index: number } | null {
+	for (const list of lists.values()) {
+		const index = list[key].findIndex((x) => x.id === id);
+		if (index >= 0) return { list, index };
+	}
+	return null;
 }
 
 function findItem(lists: Lists, itemId: string): { list: ListSnapshot; index: number } | null {
@@ -52,7 +69,9 @@ export function applyMutation(lists: Lists, m: Mutation, me: string, now = new D
 				canEditItems: true,
 				canReserve: gift && recipient !== me,
 				items: [],
-				reservations: []
+				reservations: [],
+				comments: [],
+				photos: []
 			});
 			return;
 		}
@@ -102,7 +121,10 @@ export function applyMutation(lists: Lists, m: Mutation, me: string, now = new D
 			const { list, index } = found;
 			const reserved = list.reservations.some((r) => r.itemId === m.targetId);
 			if (reserved) list.items[index].archived = true;
-			else list.items.splice(index, 1);
+			else {
+				list.items.splice(index, 1);
+				dropFeedback(list, m.targetId);
+			}
 			return;
 		}
 		case 'reserveItem': {
@@ -117,7 +139,40 @@ export function applyMutation(lists: Lists, m: Mutation, me: string, now = new D
 			const { list, index } = found;
 			const before = list.reservations.length;
 			list.reservations = list.reservations.filter((r) => !(r.itemId === m.targetId && r.reservedBy === me));
-			if (list.reservations.length < before && list.items[index].archived) list.items.splice(index, 1);
+			if (list.reservations.length < before && list.items[index].archived) {
+				list.items.splice(index, 1);
+				dropFeedback(list, m.targetId);
+			}
+			return;
+		}
+		case 'addComment': {
+			const found = m.itemId ? findItem(lists, m.itemId) : null;
+			const text = m.text?.trim();
+			if (!found || !text || found.list.comments.some((c) => c.id === m.targetId)) return;
+			found.list.comments.push({
+				id: m.targetId,
+				itemId: m.itemId!,
+				authorId: me,
+				text,
+				createdAt: now.toISOString(),
+				editedAt: null
+			});
+			return;
+		}
+		case 'editComment': {
+			const found = findFeedback(lists, 'comments', m.targetId);
+			const text = m.text?.trim();
+			if (!found || !text) return;
+			const comment = found.list.comments[found.index];
+			comment.text = text;
+			comment.editedAt = now.toISOString();
+			return;
+		}
+		case 'deleteComment':
+		case 'deletePhoto': {
+			const key = m.type === 'deleteComment' ? 'comments' : 'photos';
+			const found = findFeedback(lists, key, m.targetId);
+			found?.list[key].splice(found.index, 1);
 			return;
 		}
 	}

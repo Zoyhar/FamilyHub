@@ -4,7 +4,7 @@
 
 A self-hosted family organiser — shared calendars, lists and members across several households — built as an installable, offline-capable web app (PWA) in French and English. It runs as a single small Docker container on a NAS, behind Cloudflare Tunnel and Cloudflare Access.
 
-> **Status:** milestone 2a (lists). Members, households, groups and invitations work, and so do to-do, shopping and gift lists, offline included. Comments and photos on lists come next, then the calendar.
+> **Status:** milestone 2 (lists). Members, households, groups and invitations work, and so do to-do, shopping and gift lists with comments and photos, offline included. The calendar comes next.
 
 ## Features (planned for v1)
 
@@ -24,7 +24,7 @@ A self-hosted family organiser — shared calendars, lists and members across se
 | Image | Distroless, `linux/amd64` + `linux/arm64`, published to GHCR |
 
 ```
-browser/PWA ──► Cloudflare Access ──► Cloudflare Tunnel ──► familyhub container ──► /data/familyhub.db
+browser/PWA ──► Cloudflare Access ──► Cloudflare Tunnel ──► familyhub container ──► /data (familyhub.db + media/)
 ```
 
 ## Deploy
@@ -46,7 +46,7 @@ docker compose up -d
 | `FAMILYHUB_AUTH_MODE` | `cf-access` | `cf-access`, or `dev` for local development only |
 | `FAMILYHUB_CF_ACCESS_TEAM_DOMAIN` | — | Access team domain, e.g. `myteam` or `myteam.cloudflareaccess.com` |
 | `FAMILYHUB_CF_ACCESS_AUD` | — | Application Audience (AUD) tag of the Access application |
-| `FAMILYHUB_DATA_DIR` | `/data` | Where the SQLite database lives |
+| `FAMILYHUB_DATA_DIR` | `/data` | Where the SQLite database and the `media/` photo folder live |
 | `FAMILYHUB_LISTEN_ADDR` | `:8080` | HTTP listen address |
 | `FAMILYHUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `FAMILYHUB_LOG_FORMAT` | `json` | `json` or `text` |
