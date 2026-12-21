@@ -103,7 +103,7 @@ jobs:
       - id: version
         run: echo "value=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
       # Pull through Google's Docker Hub mirror: anonymous Docker Hub pulls from shared runners get rejected.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
