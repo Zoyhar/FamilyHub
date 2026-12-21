@@ -1490,8 +1490,10 @@ components:
           type: string
         lat:
           type: number
+          format: double
         lng:
           type: number
+          format: double
 
     EventComment:
       type: object

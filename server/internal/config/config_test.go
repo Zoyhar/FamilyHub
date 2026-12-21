@@ -48,6 +48,8 @@ func TestLoadErrors(t *testing.T) {
 		"unknown mode":            {map[string]string{"FAMILYHUB_AUTH_MODE": "none"}, "FAMILYHUB_AUTH_MODE"},
 		"dev without email":       {map[string]string{"FAMILYHUB_AUTH_MODE": "dev"}, "FAMILYHUB_DEV_USER_EMAIL"},
 		"bad log level":           {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_LOG_LEVEL": "loud"}, "FAMILYHUB_LOG_LEVEL"},
+		"google without key":      {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_PLACES": "google"}, "FAMILYHUB_GOOGLE_PLACES_KEY"},
+		"unknown places":          {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_PLACES": "bing"}, "FAMILYHUB_PLACES"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -56,5 +58,32 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("err = %v, want mention of %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPlacesProviderDefaults(t *testing.T) {
+	base := map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c"}
+	with := func(extra map[string]string) Places {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		cfg, err := Load(env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Places
+	}
+	if p := with(nil); p.Provider != "osm" || p.PhotonURL != "https://photon.komoot.io" {
+		t.Errorf("default: %+v", p)
+	}
+	if p := with(map[string]string{"FAMILYHUB_GOOGLE_PLACES_KEY": "k"}); p.Provider != "google" {
+		t.Errorf("with a key: %+v", p)
+	}
+	if p := with(map[string]string{"FAMILYHUB_GOOGLE_PLACES_KEY": "k", "FAMILYHUB_PLACES": "off"}); p.Provider != "off" {
+		t.Errorf("forced off: %+v", p)
 	}
 }

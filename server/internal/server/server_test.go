@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
 	"github.com/Zoyhar/FamilyHub/server/internal/media"
+	"github.com/Zoyhar/FamilyHub/server/internal/places"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 )
 
@@ -26,6 +28,11 @@ func (denyAll) Authenticate(*http.Request) (auth.Identity, error) {
 }
 
 func newTestServer(t *testing.T, authn auth.Authenticator) *httptest.Server {
+	t.Helper()
+	return newTestServerWithPlaces(t, authn, nil)
+}
+
+func newTestServerWithPlaces(t *testing.T, authn auth.Authenticator, p places.Provider) *httptest.Server {
 	t.Helper()
 	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -41,6 +48,7 @@ func newTestServer(t *testing.T, authn auth.Authenticator) *httptest.Server {
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store:         s,
 		Media:         m,
+		Places:        p,
 		Authenticator: authn,
 		WebUI:         fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}},
 	}))
@@ -348,5 +356,52 @@ func TestPhotoEndpoints(t *testing.T) {
 
 	if res, err := http.Get(srv.URL + "/api/v1/photos/0193f0c2-0000-7000-8000-0000000000c2"); err != nil || res.StatusCode != http.StatusNotFound {
 		t.Errorf("rejected upload is readable: %v %v", res.StatusCode, err)
+	}
+}
+
+type fakePlaces struct{ fail bool }
+
+func (fakePlaces) Name() string { return "osm" }
+
+func (f fakePlaces) Suggest(_ context.Context, q, _, lang string) ([]places.Suggestion, error) {
+	if f.fail {
+		return nil, fmt.Errorf("%w: down", places.ErrUnavailable)
+	}
+	return []places.Suggestion{{ID: "osm:W1", Label: q + " (" + lang + ")", Place: &places.Place{ID: "osm:W1", Address: "Rue 1", Lat: 50.5, Lng: 4.5}}}, nil
+}
+
+func (fakePlaces) Details(context.Context, string, string, string) (places.Place, error) {
+	return places.Place{}, places.ErrNotFound
+}
+
+func TestPlacesEndpoints(t *testing.T) {
+	dev := auth.Dev{Email: "alice@example.com"}
+	none := newTestServer(t, dev)
+	if status, res := do(t, http.MethodGet, none.URL+"/api/v1/places/suggestions?q=hall", "", nil); status != http.StatusOK || res["provider"] != "none" {
+		t.Fatalf("without a provider: %d %v", status, res)
+	}
+
+	srv := newTestServerWithPlaces(t, dev, fakePlaces{})
+	status, res := do(t, http.MethodGet, srv.URL+"/api/v1/places/suggestions?q=hall&lang=fr&session=s1", "", nil)
+	first := res["suggestions"].([]any)[0].(map[string]any)
+	if status != http.StatusOK || res["provider"] != "osm" || first["label"] != "hall (fr)" || first["place"].(map[string]any)["lat"] != 50.5 {
+		t.Fatalf("suggestions: %d %v", status, res)
+	}
+	if status, _ := do(t, http.MethodGet, srv.URL+"/api/v1/places/suggestions?q=ha", "", nil); status != http.StatusBadRequest {
+		t.Errorf("two characters: %d", status)
+	}
+	if status, _ := do(t, http.MethodGet, srv.URL+"/api/v1/places/details?id=osm:W1", "", nil); status != http.StatusNotFound {
+		t.Errorf("details of a complete suggestion: %d", status)
+	}
+	for range 30 {
+		do(t, http.MethodGet, srv.URL+"/api/v1/places/suggestions?q=hall", "", nil)
+	}
+	if status, res := do(t, http.MethodGet, srv.URL+"/api/v1/places/suggestions?q=hall", "", nil); status != http.StatusTooManyRequests || res["code"] != "too_many_requests" {
+		t.Errorf("over the limit: %d %v", status, res)
+	}
+
+	down := newTestServerWithPlaces(t, dev, fakePlaces{fail: true})
+	if status, res := do(t, http.MethodGet, down.URL+"/api/v1/places/suggestions?q=hall", "", nil); status != http.StatusServiceUnavailable || res["code"] != "places_unavailable" {
+		t.Errorf("provider down: %d %v", status, res)
 	}
 }

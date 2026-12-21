@@ -817,7 +817,9 @@ export interface components {
             /** @description Provider-prefixed id, "google:…" or "osm:…". */
             id: string;
             address: string;
+            /** Format: double */
             lat: number;
+            /** Format: double */
             lng: number;
         };
         EventComment: {

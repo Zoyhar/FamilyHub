@@ -197,6 +197,11 @@ func fromMutation(m Mutation) store.Mutation {
 	out.RRule, out.SetRRule = fromNullable(m.Rrule)
 	out.Participants, out.CustomAudience = m.Participants, m.CustomAudience
 	out.RecurrenceOf, out.RecurrenceID = optional(m.RecurrenceOf), optional(m.RecurrenceId)
+	out.EventID = optional(m.EventId)
+	out.ClearPlace = m.ClearPlace != nil && *m.ClearPlace
+	if m.Place != nil {
+		out.Place = &store.Place{ID: m.Place.Id, Address: m.Place.Address, Lat: m.Place.Lat, Lng: m.Place.Lng}
+	}
 	out.DueDate, out.SetDueDate = fromNullable(m.DueDate)
 	return out
 }
@@ -281,6 +286,9 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 				UpdatedAt:      e.UpdatedAt,
 				CanDelete:      e.CanDelete,
 				CanShare:       e.CanShare,
+				Place:          toEventPlace(e.Place),
+				Comments:       toEventComments(e.Comments),
+				Photos:         toEventPhotos(e.Photos),
 			})
 		}
 		out.Calendars = append(out.Calendars, Calendar{
@@ -310,4 +318,33 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 
 func toPhoto(p store.Photo) Photo {
 	return Photo{Id: p.ID, ItemId: p.ItemID, UploadedBy: p.UploadedBy, Width: p.Width, Height: p.Height, CreatedAt: p.CreatedAt}
+}
+
+func toEventPlace(p *store.Place) *Place {
+	if p == nil {
+		return nil
+	}
+	return &Place{Id: p.ID, Address: p.Address, Lat: p.Lat, Lng: p.Lng}
+}
+
+func toEventComments(cs []store.Comment) []EventComment {
+	out := make([]EventComment, 0, len(cs))
+	for _, c := range cs {
+		edited := nullable.NewNullNullable[time.Time]()
+		if c.EditedAt != nil {
+			edited = nullable.NewNullableWithValue(*c.EditedAt)
+		}
+		out = append(out, EventComment{Id: c.ID, RecurrenceId: nullableString(c.RecurrenceID), AuthorId: c.AuthorID,
+			Text: c.Text, CreatedAt: c.CreatedAt, EditedAt: edited})
+	}
+	return out
+}
+
+func toEventPhotos(ps []store.Photo) []EventPhoto {
+	out := make([]EventPhoto, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, EventPhoto{Id: p.ID, RecurrenceId: nullableString(p.RecurrenceID), UploadedBy: p.UploadedBy,
+			Width: p.Width, Height: p.Height, CreatedAt: p.CreatedAt})
+	}
+	return out
 }
