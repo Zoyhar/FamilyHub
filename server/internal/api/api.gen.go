@@ -8,12 +8,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
 	"github.com/oapi-codegen/nullable"
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for HealthStatus.
@@ -72,10 +76,14 @@ func (e MeLocale) Valid() bool {
 
 // Defines values for MutationType.
 const (
+	AddComment    MutationType = "addComment"
 	CreateItem    MutationType = "createItem"
 	CreateList    MutationType = "createList"
+	DeleteComment MutationType = "deleteComment"
 	DeleteItem    MutationType = "deleteItem"
 	DeleteList    MutationType = "deleteList"
+	DeletePhoto   MutationType = "deletePhoto"
+	EditComment   MutationType = "editComment"
 	ReserveItem   MutationType = "reserveItem"
 	UnreserveItem MutationType = "unreserveItem"
 	UpdateItem    MutationType = "updateItem"
@@ -85,13 +93,21 @@ const (
 // Valid indicates whether the value is a known member of the MutationType enum.
 func (e MutationType) Valid() bool {
 	switch e {
+	case AddComment:
+		return true
 	case CreateItem:
 		return true
 	case CreateList:
 		return true
+	case DeleteComment:
+		return true
 	case DeleteItem:
 		return true
 	case DeleteList:
+		return true
+	case DeletePhoto:
+		return true
+	case EditComment:
 		return true
 	case ReserveItem:
 		return true
@@ -162,16 +178,16 @@ func (e PersonRelation) Valid() bool {
 
 // Defines values for PersonKind.
 const (
-	Full    PersonKind = "full"
-	Managed PersonKind = "managed"
+	PersonKindFull    PersonKind = "full"
+	PersonKindManaged PersonKind = "managed"
 )
 
 // Valid indicates whether the value is a known member of the PersonKind enum.
 func (e PersonKind) Valid() bool {
 	switch e {
-	case Full:
+	case PersonKindFull:
 		return true
-	case Managed:
+	case PersonKindManaged:
 		return true
 	default:
 		return false
@@ -271,8 +287,36 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for GetPhotoParamsSize.
+const (
+	GetPhotoParamsSizeFull  GetPhotoParamsSize = "full"
+	GetPhotoParamsSizeThumb GetPhotoParamsSize = "thumb"
+)
+
+// Valid indicates whether the value is a known member of the GetPhotoParamsSize enum.
+func (e GetPhotoParamsSize) Valid() bool {
+	switch e {
+	case GetPhotoParamsSizeFull:
+		return true
+	case GetPhotoParamsSizeThumb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Audience Who can see something. Empty means only the person (and guardians).
 type Audience = []Principal
+
+// Comment defines model for Comment.
+type Comment struct {
+	AuthorId  string                       `json:"authorId"`
+	CreatedAt time.Time                    `json:"createdAt"`
+	EditedAt  nullable.Nullable[time.Time] `json:"editedAt"`
+	Id        string                       `json:"id"`
+	ItemId    string                       `json:"itemId"`
+	Text      string                       `json:"text"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -392,12 +436,18 @@ type ListSnapshot struct {
 	CanEditItems bool     `json:"canEditItems"`
 
 	// CanManage Rename, reshare, delete.
-	CanManage   bool                      `json:"canManage"`
-	CanReserve  bool                      `json:"canReserve"`
-	Id          string                    `json:"id"`
-	Items       []ListItem                `json:"items"`
-	Kind        ListKind                  `json:"kind"`
-	OwnerId     string                    `json:"ownerId"`
+	CanManage  bool `json:"canManage"`
+	CanReserve bool `json:"canReserve"`
+
+	// Comments On a gift list, the recipient only gets their own.
+	Comments *[]Comment `json:"comments,omitempty"`
+	Id       string     `json:"id"`
+	Items    []ListItem `json:"items"`
+	Kind     ListKind   `json:"kind"`
+	OwnerId  string     `json:"ownerId"`
+
+	// Photos On a gift list, the recipient only gets their own.
+	Photos      *[]Photo                  `json:"photos,omitempty"`
 	RecipientId nullable.Nullable[string] `json:"recipientId"`
 
 	// Reservations Always empty for the recipient of a gift list.
@@ -457,8 +507,11 @@ type Mutation struct {
 	DueDate nullable.Nullable[string] `json:"dueDate,omitempty"`
 
 	// Id Client-generated UUID; makes replays idempotent.
-	Id   string    `json:"id"`
-	Kind *ListKind `json:"kind,omitempty"`
+	Id string `json:"id"`
+
+	// ItemId addComment only.
+	ItemId *string   `json:"itemId,omitempty"`
+	Kind   *ListKind `json:"kind,omitempty"`
 
 	// ListId createItem only.
 	ListId *string `json:"listId,omitempty"`
@@ -469,7 +522,8 @@ type Mutation struct {
 	// RecipientId createList of a gift list; defaults to the author.
 	RecipientId *string `json:"recipientId,omitempty"`
 
-	// TargetId The list (createList, updateList, deleteList) or item (all others) id; client-generated on create.
+	// TargetId The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
+	// photo (deletePhoto) or item (all others) id; client-generated on create.
 	TargetId string       `json:"targetId"`
 	Text     *string      `json:"text,omitempty"`
 	Title    *string      `json:"title,omitempty"`
@@ -531,6 +585,29 @@ type PersonSummary struct {
 
 	// Kind managed = child profile without login, run by guardians.
 	Kind PersonKind `json:"kind"`
+}
+
+// Photo defines model for Photo.
+type Photo struct {
+	CreatedAt  time.Time `json:"createdAt"`
+	Height     int       `json:"height"`
+	Id         string    `json:"id"`
+	ItemId     string    `json:"itemId"`
+	UploadedBy string    `json:"uploadedBy"`
+	Width      int       `json:"width"`
+}
+
+// PhotoUpload Both images are JPEG, resized and stripped of metadata by the client.
+type PhotoUpload struct {
+	Height int    `json:"height"`
+	ItemId string `json:"itemId"`
+
+	// Photo At most 2048 px on the long side, 4 MB.
+	Photo openapi_types.File `json:"photo"`
+
+	// Thumb At most 480 px on the long side, 300 KB.
+	Thumb openapi_types.File `json:"thumb"`
+	Width int                `json:"width"`
 }
 
 // Principal defines model for Principal.
@@ -610,6 +687,9 @@ type InvitationId = string
 // PersonId defines model for PersonId.
 type PersonId = string
 
+// PhotoId defines model for PhotoId.
+type PhotoId = string
+
 // UserId defines model for UserId.
 type UserId = string
 
@@ -627,6 +707,14 @@ type NotFound = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// GetPhotoParams defines parameters for GetPhoto.
+type GetPhotoParams struct {
+	Size *GetPhotoParamsSize `form:"size,omitempty" json:"size,omitempty"`
+}
+
+// GetPhotoParamsSize defines parameters for GetPhoto.
+type GetPhotoParamsSize string
 
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = GroupInput
@@ -663,6 +751,9 @@ type AddGuardianJSONRequestBody = UserRef
 
 // SetRelationJSONRequestBody defines body for SetRelation for application/json ContentType.
 type SetRelationJSONRequestBody = RelationInput
+
+// UploadPhotoMultipartRequestBody defines body for UploadPhoto for multipart/form-data ContentType.
+type UploadPhotoMultipartRequestBody = PhotoUpload
 
 // SyncJSONRequestBody defines body for Sync for application/json ContentType.
 type SyncJSONRequestBody = SyncRequest
@@ -753,6 +844,12 @@ type ServerInterface interface {
 	// SetRelation Set what this person is to the current user (display only, mirrored for them).
 	// (PUT /people/{personId}/relation)
 	SetRelation(w http.ResponseWriter, r *http.Request, personId PersonId)
+
+	// (GET /photos/{photoId})
+	GetPhoto(w http.ResponseWriter, r *http.Request, photoId PhotoId, params GetPhotoParams)
+	// UploadPhoto Add a photo to a list item. The id is client-generated; sending it again is a no-op.
+	// (PUT /photos/{photoId})
+	UploadPhoto(w http.ResponseWriter, r *http.Request, photoId PhotoId)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(w http.ResponseWriter, r *http.Request)
@@ -1414,6 +1511,74 @@ func (siw *ServerInterfaceWrapper) SetRelation(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetPhoto operation middleware
+func (siw *ServerInterfaceWrapper) GetPhoto(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "photoId" -------------
+	var photoId PhotoId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "photoId", r.PathValue("photoId"), &photoId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "photoId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPhotoParams
+
+	// ------------- Optional query parameter "size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "size", r.URL.Query(), &params.Size, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPhoto(w, r, photoId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadPhoto operation middleware
+func (siw *ServerInterfaceWrapper) UploadPhoto(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "photoId" -------------
+	var photoId PhotoId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "photoId", r.PathValue("photoId"), &photoId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "photoId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadPhoto(w, r, photoId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Sync operation middleware
 func (siw *ServerInterfaceWrapper) Sync(w http.ResponseWriter, r *http.Request) {
 
@@ -1577,6 +1742,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/people/{personId}/relation", wrapper.SetRelation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{personId}/guardians", wrapper.AddGuardian)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sync", wrapper.Sync)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/photos/{photoId}", wrapper.GetPhoto)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/photos/{photoId}", wrapper.UploadPhoto)
 
 	return m
 }
@@ -2877,6 +3044,128 @@ func (response SetRelation404JSONResponse) VisitSetRelationResponse(w http.Respo
 	return err
 }
 
+type GetPhotoRequestObject struct {
+	PhotoId PhotoId `json:"photoId"`
+	Params  GetPhotoParams
+}
+
+type GetPhotoResponseObject interface {
+	VisitGetPhotoResponse(w http.ResponseWriter) error
+}
+
+type GetPhoto200ResponseHeaders struct {
+	CacheControl *string
+}
+
+type GetPhoto200ImagejpegResponse struct {
+	Body          io.Reader
+	Headers       GetPhoto200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetPhoto200ImagejpegResponse) VisitGetPhotoResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "image/jpeg")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.CacheControl != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", *response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Cache-Control: %w", err)
+			}
+			w.Header().Set("Cache-Control", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetPhoto404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetPhoto404JSONResponse) VisitGetPhotoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadPhotoRequestObject struct {
+	PhotoId PhotoId `json:"photoId"`
+	Body    *multipart.Reader
+}
+
+type UploadPhotoResponseObject interface {
+	VisitUploadPhotoResponse(w http.ResponseWriter) error
+}
+
+type UploadPhoto200JSONResponse Photo
+
+func (response UploadPhoto200JSONResponse) VisitUploadPhotoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadPhoto400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UploadPhoto400JSONResponse) VisitUploadPhotoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadPhoto404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UploadPhoto404JSONResponse) VisitUploadPhotoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadPhoto409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UploadPhoto409JSONResponse) VisitUploadPhotoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SyncRequestObject struct {
 	Body *SyncJSONRequestBody
 }
@@ -2999,6 +3288,12 @@ type StrictServerInterface interface {
 	// SetRelation Set what this person is to the current user (display only, mirrored for them).
 	// (PUT /people/{personId}/relation)
 	SetRelation(ctx context.Context, request SetRelationRequestObject) (SetRelationResponseObject, error)
+
+	// (GET /photos/{photoId})
+	GetPhoto(ctx context.Context, request GetPhotoRequestObject) (GetPhotoResponseObject, error)
+	// UploadPhoto Add a photo to a list item. The id is client-generated; sending it again is a no-op.
+	// (PUT /photos/{photoId})
+	UploadPhoto(ctx context.Context, request UploadPhotoRequestObject) (UploadPhotoResponseObject, error)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(ctx context.Context, request SyncRequestObject) (SyncResponseObject, error)
@@ -3836,6 +4131,66 @@ func (sh *strictHandler) SetRelation(w http.ResponseWriter, r *http.Request, per
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetRelationResponseObject); ok {
 		if err := validResponse.VisitSetRelationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPhoto operation middleware
+func (sh *strictHandler) GetPhoto(w http.ResponseWriter, r *http.Request, photoId PhotoId, params GetPhotoParams) {
+	var request GetPhotoRequestObject
+
+	request.PhotoId = photoId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPhoto(ctx, request.(GetPhotoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPhoto")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPhotoResponseObject); ok {
+		if err := validResponse.VisitGetPhotoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadPhoto operation middleware
+func (sh *strictHandler) UploadPhoto(w http.ResponseWriter, r *http.Request, photoId PhotoId) {
+	var request UploadPhotoRequestObject
+
+	request.PhotoId = photoId
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UploadPhoto(ctx, request.(UploadPhotoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadPhoto")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadPhotoResponseObject); ok {
+		if err := validResponse.VisitUploadPhotoResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
