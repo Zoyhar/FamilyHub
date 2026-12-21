@@ -76,18 +76,25 @@ func (e MeLocale) Valid() bool {
 
 // Defines values for MutationType.
 const (
-	AddComment    MutationType = "addComment"
-	CreateItem    MutationType = "createItem"
-	CreateList    MutationType = "createList"
-	DeleteComment MutationType = "deleteComment"
-	DeleteItem    MutationType = "deleteItem"
-	DeleteList    MutationType = "deleteList"
-	DeletePhoto   MutationType = "deletePhoto"
-	EditComment   MutationType = "editComment"
-	ReserveItem   MutationType = "reserveItem"
-	UnreserveItem MutationType = "unreserveItem"
-	UpdateItem    MutationType = "updateItem"
-	UpdateList    MutationType = "updateList"
+	AddComment        MutationType = "addComment"
+	CreateCalendar    MutationType = "createCalendar"
+	CreateEvent       MutationType = "createEvent"
+	CreateItem        MutationType = "createItem"
+	CreateList        MutationType = "createList"
+	DeleteCalendar    MutationType = "deleteCalendar"
+	DeleteComment     MutationType = "deleteComment"
+	DeleteEvent       MutationType = "deleteEvent"
+	DeleteItem        MutationType = "deleteItem"
+	DeleteList        MutationType = "deleteList"
+	DeletePhoto       MutationType = "deletePhoto"
+	EditComment       MutationType = "editComment"
+	ExcludeOccurrence MutationType = "excludeOccurrence"
+	ReserveItem       MutationType = "reserveItem"
+	UnreserveItem     MutationType = "unreserveItem"
+	UpdateCalendar    MutationType = "updateCalendar"
+	UpdateEvent       MutationType = "updateEvent"
+	UpdateItem        MutationType = "updateItem"
+	UpdateList        MutationType = "updateList"
 )
 
 // Valid indicates whether the value is a known member of the MutationType enum.
@@ -95,11 +102,19 @@ func (e MutationType) Valid() bool {
 	switch e {
 	case AddComment:
 		return true
+	case CreateCalendar:
+		return true
+	case CreateEvent:
+		return true
 	case CreateItem:
 		return true
 	case CreateList:
 		return true
+	case DeleteCalendar:
+		return true
 	case DeleteComment:
+		return true
+	case DeleteEvent:
 		return true
 	case DeleteItem:
 		return true
@@ -109,9 +124,15 @@ func (e MutationType) Valid() bool {
 		return true
 	case EditComment:
 		return true
+	case ExcludeOccurrence:
+		return true
 	case ReserveItem:
 		return true
 	case UnreserveItem:
+		return true
+	case UpdateCalendar:
+		return true
+	case UpdateEvent:
 		return true
 	case UpdateItem:
 		return true
@@ -308,6 +329,60 @@ func (e GetPhotoParamsSize) Valid() bool {
 // Audience Who can see something. Empty means only the person (and guardians).
 type Audience = []Principal
 
+// Calendar A calendar as the current user may see it. When it changed since the device's version, `events`
+// holds the changed events (all of them when `full`), and `eventIds` every event still visible:
+// the device drops the others.
+type Calendar struct {
+	// Audience Who can see something. Empty means only the person (and guardians).
+	Audience Audience `json:"audience"`
+
+	// CanAddEvents False for a calendar seen only through events shared with the user.
+	CanAddEvents bool `json:"canAddEvents"`
+
+	// CanManage Rename, recolour, reshare, delete.
+	CanManage bool            `json:"canManage"`
+	Color     string          `json:"color"`
+	EventIds  []string        `json:"eventIds"`
+	Events    []CalendarEvent `json:"events"`
+	Full      bool            `json:"full"`
+	Id        string          `json:"id"`
+	Name      string          `json:"name"`
+	OwnerId   string          `json:"ownerId"`
+	Version   int64           `json:"version"`
+}
+
+// CalendarEvent defines model for CalendarEvent.
+type CalendarEvent struct {
+	AllDay bool `json:"allDay"`
+
+	// Audience Who can see something. Empty means only the person (and guardians).
+	Audience   Audience `json:"audience"`
+	CalendarId string   `json:"calendarId"`
+	CanDelete  bool     `json:"canDelete"`
+
+	// CanShare May change who sees it or move it to another calendar.
+	CanShare       bool   `json:"canShare"`
+	CreatedBy      string `json:"createdBy"`
+	CustomAudience bool   `json:"customAudience"`
+	End            string `json:"end"`
+
+	// Exdates Original starts of removed occurrences.
+	Exdates      []string                  `json:"exdates"`
+	Id           string                    `json:"id"`
+	Location     string                    `json:"location"`
+	Notes        string                    `json:"notes"`
+	Participants []string                  `json:"participants"`
+	RecurrenceId nullable.Nullable[string] `json:"recurrenceId"`
+
+	// RecurrenceOf Set on a changed single occurrence; it replaces the occurrence starting at recurrenceId.
+	RecurrenceOf nullable.Nullable[string] `json:"recurrenceOf"`
+	Rrule        nullable.Nullable[string] `json:"rrule"`
+	Start        string                    `json:"start"`
+	TimeZone     string                    `json:"timeZone"`
+	Title        string                    `json:"title"`
+	UpdatedAt    time.Time                 `json:"updatedAt"`
+}
+
 // Comment defines model for Comment.
 type Comment struct {
 	AuthorId  string                       `json:"authorId"`
@@ -497,14 +572,27 @@ type MemberUpdate struct {
 
 // Mutation One change made on a device. Only the fields its type uses are read.
 type Mutation struct {
+	AllDay     *bool                     `json:"allDay,omitempty"`
 	AssigneeId nullable.Nullable[string] `json:"assigneeId,omitempty"`
 
 	// Audience Who can see something. Empty means only the person (and guardians).
 	Audience *Audience `json:"audience,omitempty"`
-	Checked  *bool     `json:"checked,omitempty"`
+
+	// CalendarId createEvent; updateEvent to move an event (creator only).
+	CalendarId *string `json:"calendarId,omitempty"`
+	Checked    *bool   `json:"checked,omitempty"`
+
+	// Color Calendar colour, "#rrggbb".
+	Color *string `json:"color,omitempty"`
+
+	// CustomAudience Events only. False uses the calendar's audience; true uses `audience` (creator only).
+	CustomAudience *bool `json:"customAudience,omitempty"`
 
 	// DueDate YYYY-MM-DD.
 	DueDate nullable.Nullable[string] `json:"dueDate,omitempty"`
+
+	// End Same format as start; inclusive last day for all-day events.
+	End *string `json:"end,omitempty"`
 
 	// Id Client-generated UUID; makes replays idempotent.
 	Id string `json:"id"`
@@ -514,7 +602,12 @@ type Mutation struct {
 	Kind   *ListKind `json:"kind,omitempty"`
 
 	// ListId createItem only.
-	ListId *string `json:"listId,omitempty"`
+	ListId   *string `json:"listId,omitempty"`
+	Location *string `json:"location,omitempty"`
+	Notes    *string `json:"notes,omitempty"`
+
+	// Participants The people an event is for (user ids, child profiles included).
+	Participants *[]string `json:"participants,omitempty"`
 
 	// Position Fractional index; items sort by position, then id.
 	Position *string `json:"position,omitempty"`
@@ -522,10 +615,27 @@ type Mutation struct {
 	// RecipientId createList of a gift list; defaults to the author.
 	RecipientId *string `json:"recipientId,omitempty"`
 
+	// RecurrenceId The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence.
+	RecurrenceId *string `json:"recurrenceId,omitempty"`
+
+	// RecurrenceOf createEvent of a changed single occurrence; the series it belongs to.
+	RecurrenceOf *string `json:"recurrenceOf,omitempty"`
+
+	// Rrule RFC 5545 RRULE value without DTSTART, e.g. "FREQ=WEEKLY;BYDAY=TU"; null stops repeating.
+	Rrule nullable.Nullable[string] `json:"rrule,omitempty"`
+
+	// Start Local wall-clock time "YYYY-MM-DDTHH:MM", or "YYYY-MM-DD" for all-day events.
+	Start *string `json:"start,omitempty"`
+
 	// TargetId The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
-	// photo (deletePhoto) or item (all others) id; client-generated on create.
-	TargetId string       `json:"targetId"`
-	Text     *string      `json:"text,omitempty"`
+	// photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
+	// event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+	// client-generated on create.
+	TargetId string  `json:"targetId"`
+	Text     *string `json:"text,omitempty"`
+
+	// TimeZone IANA zone the wall-clock times are in, e.g. Europe/Brussels.
+	TimeZone *string      `json:"timeZone,omitempty"`
 	Title    *string      `json:"title,omitempty"`
 	Type     MutationType `json:"type"`
 }
@@ -659,15 +769,20 @@ type Role string
 
 // SyncRequest defines model for SyncRequest.
 type SyncRequest struct {
-	Known     []KnownList `json:"known"`
-	Mutations []Mutation  `json:"mutations"`
+	// Calendars Calendars held by the device, with the version of its copy. Missing means none.
+	Calendars *[]KnownList `json:"calendars,omitempty"`
+	Known     []KnownList  `json:"known"`
+	Mutations []Mutation   `json:"mutations"`
 }
 
 // SyncResponse defines model for SyncResponse.
 type SyncResponse struct {
-	Lists   []ListSnapshot   `json:"lists"`
-	Results []MutationResult `json:"results"`
-	Revoked []string         `json:"revoked"`
+	// Calendars Visible calendars that changed since the device's version.
+	Calendars        []Calendar       `json:"calendars"`
+	Lists            []ListSnapshot   `json:"lists"`
+	Results          []MutationResult `json:"results"`
+	Revoked          []string         `json:"revoked"`
+	RevokedCalendars []string         `json:"revokedCalendars"`
 }
 
 // UserRef defines model for UserRef.
