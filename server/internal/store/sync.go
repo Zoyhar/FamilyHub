@@ -28,8 +28,9 @@ type Mutation struct {
 	Type     string
 	TargetID string
 
-	ListID string
-	ItemID string
+	ListID  string
+	ItemID  string
+	EventID string
 
 	CalendarID     string
 	Color          *string
