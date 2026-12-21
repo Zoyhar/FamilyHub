@@ -19,17 +19,22 @@
 	let name = $state('');
 	let color = $state(PALETTE[4]);
 	let audience = $state<Principal[]>([]);
+	let loadingDefaults = $state(false);
 
 	async function startNew() {
 		editing = '';
 		name = '';
 		color = PALETTE[calendars.length % PALETTE.length];
 		audience = [];
-		// Like lists, a new calendar is shared with all the user's households by default.
+		// Like lists, a new calendar is shared with all the user's households by default. Saving waits for
+		// them, or a quick tap would create a personal calendar by accident.
+		loadingDefaults = true;
 		try {
 			audience = (await api.listHouseholds()).map((h) => ({ type: 'household' as const, id: h.id }));
 		} catch {
 			// Offline: the user picks the audience by hand.
+		} finally {
+			loadingDefaults = false;
 		}
 	}
 
@@ -88,7 +93,7 @@
 			<AudiencePicker bind:value={audience} />
 		</div>
 		<div class="actions">
-			<button class="button" type="submit" disabled={!name.trim()}>{editing === '' ? t('calendar.create') : t('common.save')}</button>
+			<button class="button" type="submit" disabled={!name.trim() || loadingDefaults}>{editing === '' ? t('calendar.create') : t('common.save')}</button>
 			<button class="button secondary" type="button" onclick={() => (editing = null)}>{t('common.cancel')}</button>
 			{#if editing}<button class="button danger" type="button" onclick={remove}>{t('calendar.deleteCalendar')}</button>{/if}
 		</div>
