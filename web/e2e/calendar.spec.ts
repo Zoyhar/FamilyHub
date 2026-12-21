@@ -19,7 +19,9 @@ async function createCalendar(page: Page, name: string) {
 async function createEvent(page: Page, calendar: string, title: string, date: string, repeat?: string) {
 	await page.goto(`/calendar/new?date=${date}`);
 	await page.getByLabel('Title').fill(title);
-	await page.getByRole('combobox', { name: /^Calendar/ }).selectOption({ label: calendar });
+	// The picker only shows when there is a choice, e.g. not for someone's very first calendar.
+	const picker = page.getByRole('combobox', { name: /^Calendar/ });
+	if ((await picker.count()) > 0) await picker.selectOption({ label: calendar });
 	if (repeat) await page.getByLabel('Repeat').selectOption(repeat);
 	await page.getByRole('button', { name: 'Add event' }).click();
 	await expect(page.getByRole('heading', { name: title })).toBeVisible();
