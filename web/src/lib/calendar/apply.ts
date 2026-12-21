@@ -1,0 +1,121 @@
+import type { components } from '../api/schema';
+import type { Mutation } from '../lists/apply';
+import type { CalendarEvent } from './occurrences';
+
+export type CalendarSnapshot = components['schemas']['Calendar'];
+export type CalendarMeta = Omit<CalendarSnapshot, 'full' | 'events' | 'eventIds'>;
+
+export interface CalendarData {
+	calendars: Map<string, CalendarMeta>;
+	events: Map<string, CalendarEvent>;
+}
+
+export function cloneCalendarData(d: CalendarData): CalendarData {
+	return {
+		calendars: new Map([...d.calendars].map(([id, c]) => [id, { ...c, audience: [...c.audience] }])),
+		events: new Map(
+			[...d.events].map(([id, e]) => [id, { ...e, exdates: [...e.exdates], participants: [...e.participants], audience: [...e.audience] }])
+		)
+	};
+}
+
+function dropEvent(d: CalendarData, id: string): void {
+	d.events.delete(id);
+	for (const [oid, e] of d.events) if (e.recurrenceOf === id) d.events.delete(oid);
+}
+
+/**
+ * Applies one queued calendar change to the local view, optimistically; the server's next answer
+ * replaces whatever was guessed here. Returns false for mutations that aren't about calendars.
+ */
+export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, now = new Date()): boolean {
+	switch (m.type) {
+		case 'createCalendar':
+			if (d.calendars.has(m.targetId) || !m.title || !m.color) return true;
+			d.calendars.set(m.targetId, {
+				id: m.targetId,
+				name: m.title,
+				color: m.color.toLowerCase(),
+				ownerId: me,
+				audience: m.audience ?? [],
+				version: 0,
+				canManage: true,
+				canAddEvents: true
+			});
+			return true;
+		case 'updateCalendar': {
+			const c = d.calendars.get(m.targetId);
+			if (!c) return true;
+			if (m.title !== undefined) c.name = m.title;
+			if (m.color !== undefined) c.color = m.color.toLowerCase();
+			if (m.audience !== undefined) c.audience = m.audience;
+			return true;
+		}
+		case 'deleteCalendar':
+			d.calendars.delete(m.targetId);
+			for (const [id, e] of d.events) if (e.calendarId === m.targetId) d.events.delete(id);
+			return true;
+		case 'createEvent': {
+			if (d.events.has(m.targetId) || !m.title || !m.start || !m.end) return true;
+			const series = m.recurrenceOf ? d.events.get(m.recurrenceOf) : undefined;
+			if (m.recurrenceOf && !series) return true;
+			const calendarId = series?.calendarId ?? m.calendarId;
+			if (!calendarId || !d.calendars.has(calendarId)) return true;
+			d.events.set(m.targetId, {
+				id: m.targetId,
+				calendarId,
+				title: m.title,
+				notes: m.notes ?? '',
+				location: m.location ?? '',
+				start: m.start,
+				end: m.end,
+				allDay: m.allDay ?? false,
+				timeZone: m.timeZone ?? 'Europe/Brussels',
+				rrule: series ? null : (m.rrule ?? null),
+				exdates: [],
+				recurrenceOf: series ? series.id : null,
+				recurrenceId: series ? (m.recurrenceId ?? null) : null,
+				participants: m.participants ?? [],
+				customAudience: series ? false : (m.customAudience ?? false),
+				audience: m.customAudience ? (m.audience ?? []) : [],
+				createdBy: me,
+				updatedAt: now.toISOString(),
+				canDelete: true,
+				canShare: !series
+			});
+			return true;
+		}
+		case 'updateEvent': {
+			const e = d.events.get(m.targetId);
+			if (!e) return true;
+			if (m.title !== undefined) e.title = m.title;
+			if (m.notes !== undefined) e.notes = m.notes;
+			if (m.location !== undefined) e.location = m.location;
+			if (m.start !== undefined) e.start = m.start;
+			if (m.end !== undefined) e.end = m.end;
+			if (m.allDay !== undefined) e.allDay = m.allDay;
+			if (m.timeZone !== undefined) e.timeZone = m.timeZone;
+			if (m.rrule !== undefined && !e.recurrenceOf) e.rrule = m.rrule;
+			if (m.participants !== undefined) e.participants = m.participants;
+			if (m.customAudience !== undefined) e.customAudience = m.customAudience;
+			if (m.audience !== undefined) e.audience = m.audience;
+			if (m.calendarId && d.calendars.has(m.calendarId)) {
+				e.calendarId = m.calendarId;
+				for (const o of d.events.values()) if (o.recurrenceOf === e.id) o.calendarId = m.calendarId;
+			}
+			e.updatedAt = now.toISOString();
+			return true;
+		}
+		case 'deleteEvent':
+			dropEvent(d, m.targetId);
+			return true;
+		case 'excludeOccurrence': {
+			const e = d.events.get(m.targetId);
+			if (!e || !m.recurrenceId) return true;
+			if (!e.exdates.includes(m.recurrenceId)) e.exdates.push(m.recurrenceId);
+			for (const [id, o] of d.events) if (o.recurrenceOf === e.id && o.recurrenceId === m.recurrenceId) d.events.delete(id);
+			return true;
+		}
+	}
+	return false;
+}

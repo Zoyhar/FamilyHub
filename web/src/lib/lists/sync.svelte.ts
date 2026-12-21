@@ -1,5 +1,6 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { api, ApiError, AuthExpiredError, OfflineError } from '../api/client';
+import { applyCalendarMutation, cloneCalendarData, type CalendarData } from '../calendar/apply';
 import { viewOf, type ListSnapshot, type Lists, type Mutation } from './apply';
 import { localDb, type OutboxEntry, type PendingUpload } from './db';
 import type { PreparedPhoto } from './images';
@@ -17,6 +18,7 @@ const THUMB_FETCHES = 3;
  */
 class ListSync {
 	view = $state<Lists>(new Map());
+	calendar = $state<CalendarData>({ calendars: new Map(), events: new Map() });
 	status = $state<SyncStatus>('idle');
 	pending = $state(0);
 	rejected = $state(0);
@@ -28,6 +30,7 @@ class ListSync {
 
 	private me = '';
 	private base: Lists = new Map();
+	private calendarBase: CalendarData = { calendars: new Map(), events: new Map() };
 	private outbox: OutboxEntry[] = [];
 	private uploads: PendingUpload[] = [];
 	private running = false;
@@ -40,12 +43,15 @@ class ListSync {
 	async start(me: string): Promise<void> {
 		if (this.me === me && this.ready) return;
 		this.me = me;
-		const [lists, outbox, uploads] = await Promise.all([
+		const [lists, outbox, uploads, calendars, events] = await Promise.all([
 			localDb.lists.toArray(),
 			localDb.outbox.orderBy('seq').toArray(),
-			localDb.uploads.toArray()
+			localDb.uploads.toArray(),
+			localDb.calendars.toArray(),
+			localDb.events.toArray()
 		]);
 		this.base = new Map(lists.map((l) => [l.id, l]));
+		this.calendarBase = { calendars: new Map(calendars.map((c) => [c.id, c])), events: new Map(events.map((e) => [e.id, e])) };
 		this.outbox = outbox;
 		this.uploads = uploads.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 		for (const u of uploads) this.thumbs.set(u.id, URL.createObjectURL(u.thumb));
@@ -63,6 +69,7 @@ class ListSync {
 		this.ready = false;
 		this.me = '';
 		this.base = new Map();
+		this.calendarBase = { calendars: new Map(), events: new Map() };
 		this.outbox = [];
 		this.uploads = [];
 		for (const url of this.thumbs.values()) URL.revokeObjectURL(url);
@@ -145,16 +152,37 @@ class ListSync {
 	private async syncOnce(): Promise<void> {
 		const sent = this.outbox.slice(0, BATCH);
 		const known = [...this.base.values()].map((l) => ({ id: l.id, version: l.version }));
-		const res = await api.sync({ known, mutations: sent.map((e) => e.mutation) });
+		const calendars = [...this.calendarBase.calendars.values()].map((c) => ({ id: c.id, version: c.version }));
+		const res = await api.sync({ known, calendars, mutations: sent.map((e) => e.mutation) });
+
+		// Per calendar: replace everything after a full send, else merge the changes and drop
+		// the events no longer listed as visible.
+		const cb = this.calendarBase;
+		const putEvents = res.calendars.flatMap((c) => c.events);
+		const dropEvents: string[] = [];
+		for (const c of res.calendars) {
+			const visible = new Set(c.eventIds);
+			for (const e of cb.events.values()) if (e.calendarId === c.id && (c.full || !visible.has(e.id))) dropEvents.push(e.id);
+		}
+		for (const id of res.revokedCalendars) for (const e of cb.events.values()) if (e.calendarId === id) dropEvents.push(e.id);
+		const metas = res.calendars.map(({ full: _f, events: _e, eventIds: _i, ...meta }) => meta);
 
 		const lastSeq = sent.length > 0 ? sent[sent.length - 1].seq! : 0;
-		await localDb.transaction('rw', localDb.lists, localDb.outbox, async () => {
+		await localDb.transaction('rw', [localDb.lists, localDb.outbox, localDb.calendars, localDb.events], async () => {
 			if (res.lists.length > 0) await localDb.lists.bulkPut(res.lists);
 			if (res.revoked.length > 0) await localDb.lists.bulkDelete(res.revoked);
+			if (dropEvents.length > 0) await localDb.events.bulkDelete(dropEvents);
+			if (putEvents.length > 0) await localDb.events.bulkPut(putEvents);
+			if (metas.length > 0) await localDb.calendars.bulkPut(metas);
+			if (res.revokedCalendars.length > 0) await localDb.calendars.bulkDelete(res.revokedCalendars);
 			if (lastSeq > 0) await localDb.outbox.where('seq').belowOrEqual(lastSeq).delete();
 		});
 		for (const l of res.lists) this.base.set(l.id, l);
 		for (const id of res.revoked) this.base.delete(id);
+		for (const id of dropEvents) cb.events.delete(id);
+		for (const e of putEvents) cb.events.set(e.id, e);
+		for (const m of metas) cb.calendars.set(m.id, m);
+		for (const id of res.revokedCalendars) cb.calendars.delete(id);
 		this.outbox = this.outbox.filter((e) => e.seq! > lastSeq);
 		this.rejected += res.results.filter((r) => r.status === 'rejected').length;
 		this.refresh();
@@ -232,7 +260,11 @@ class ListSync {
 	}
 
 	private refresh(): void {
-		const view = viewOf(this.base, this.outbox.map((e) => e.mutation), this.me);
+		const mutations = this.outbox.map((e) => e.mutation);
+		const view = viewOf(this.base, mutations, this.me);
+		const calendar = cloneCalendarData(this.calendarBase);
+		for (const m of mutations) applyCalendarMutation(calendar, m, this.me);
+		this.calendar = calendar;
 		for (const u of this.uploads) {
 			const list = view.get(u.listId);
 			if (!list?.items.some((it) => it.id === u.itemId) || list.photos.some((p) => p.id === u.id)) continue;

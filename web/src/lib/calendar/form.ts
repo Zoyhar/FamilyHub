@@ -1,0 +1,131 @@
+import type { Principal } from '../api/client';
+import type { Mutation } from '../lists/apply';
+import type { CalendarEvent } from './occurrences';
+import { defaultRepeat, fromRule, toRule, type Repeat } from './rules';
+import { addMinutes, minutesBetween } from './time';
+
+/** What the event form edits; times split into date and time inputs. */
+export interface EventValues {
+	title: string;
+	calendarId: string;
+	allDay: boolean;
+	startDate: string;
+	startTime: string;
+	endDate: string;
+	endTime: string;
+	repeat: Repeat;
+	participants: string[];
+	location: string;
+	notes: string;
+	customAudience: boolean;
+	audience: Principal[];
+}
+
+export function newValues(calendarId: string, date: string, me: string): EventValues {
+	return {
+		title: '',
+		calendarId,
+		allDay: false,
+		startDate: date,
+		startTime: '09:00',
+		endDate: date,
+		endTime: '10:00',
+		repeat: defaultRepeat(date),
+		participants: [me],
+		location: '',
+		notes: '',
+		customAudience: false,
+		audience: []
+	};
+}
+
+/** Form values for an event, or for one occurrence of it when startWall/endWall are given. */
+export function valuesOf(e: CalendarEvent, startWall = e.start, endWall = e.end, rule = e.rrule): EventValues {
+	return {
+		title: e.title,
+		calendarId: e.calendarId,
+		allDay: e.allDay,
+		startDate: startWall.slice(0, 10),
+		startTime: e.allDay ? '09:00' : startWall.slice(11),
+		endDate: endWall.slice(0, 10),
+		endTime: e.allDay ? '10:00' : endWall.slice(11),
+		repeat: fromRule(rule, startWall),
+		participants: [...e.participants],
+		location: e.location,
+		notes: e.notes,
+		customAudience: e.customAudience,
+		audience: [...e.audience]
+	};
+}
+
+export function wallsOf(v: EventValues): { start: string; end: string } {
+	return v.allDay
+		? { start: v.startDate, end: v.endDate }
+		: { start: `${v.startDate}T${v.startTime}`, end: `${v.endDate}T${v.endTime}` };
+}
+
+/** Moving the start keeps the event's length. */
+export function shiftEnd(before: EventValues, after: EventValues): void {
+	const old = wallsOf(before);
+	const length = minutesBetween(old.start, old.end);
+	const start = wallsOf(after).start;
+	const end = addMinutes(start, length);
+	after.endDate = end.slice(0, 10);
+	if (!after.allDay) after.endTime = end.slice(11) || after.endTime;
+}
+
+export function isValid(v: EventValues): boolean {
+	const { start, end } = wallsOf(v);
+	return v.title.trim() !== '' && end >= start;
+}
+
+type Fields = Omit<Mutation, 'id' | 'type' | 'targetId'>;
+
+/** Every field of the form, for creating an event. */
+export function allFields(v: EventValues, timeZone: string, repeats = true): Fields {
+	const { start, end } = wallsOf(v);
+	const fields: Fields = {
+		title: v.title.trim(),
+		calendarId: v.calendarId,
+		start,
+		end,
+		allDay: v.allDay,
+		timeZone,
+		participants: v.participants,
+		location: v.location.trim(),
+		notes: v.notes.trim()
+	};
+	if (repeats) fields.rrule = toRule(v.repeat, start);
+	if (v.customAudience) {
+		fields.customAudience = true;
+		fields.audience = v.audience;
+	}
+	return fields;
+}
+
+/**
+ * Only the fields the user changed: each change is merged field by field on the server, so sending
+ * untouched values would overwrite what someone else changed meanwhile.
+ */
+export function changedFields(before: EventValues, after: EventValues, repeats: boolean, canShare: boolean): Fields {
+	const out: Fields = {};
+	const a = wallsOf(before);
+	const b = wallsOf(after);
+	if (after.title.trim() !== before.title) out.title = after.title.trim();
+	if (after.location.trim() !== before.location) out.location = after.location.trim();
+	if (after.notes.trim() !== before.notes) out.notes = after.notes.trim();
+	if (b.start !== a.start || after.allDay !== before.allDay) out.start = b.start;
+	if (b.end !== a.end || after.allDay !== before.allDay) out.end = b.end;
+	if (after.allDay !== before.allDay) out.allDay = after.allDay;
+	if (repeats) {
+		const rule = toRule(after.repeat, b.start);
+		if (rule !== toRule(before.repeat, a.start) || out.start) out.rrule = rule;
+	}
+	if ([...after.participants].sort().join() !== [...before.participants].sort().join()) out.participants = after.participants;
+	if (canShare) {
+		if (after.calendarId !== before.calendarId) out.calendarId = after.calendarId;
+		if (after.customAudience !== before.customAudience) out.customAudience = after.customAudience;
+		if (after.customAudience && JSON.stringify(after.audience) !== JSON.stringify(before.audience)) out.audience = after.audience;
+	}
+	return out;
+}
