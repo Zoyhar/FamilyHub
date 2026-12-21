@@ -28,15 +28,30 @@ type Mutation struct {
 	Type     string
 	TargetID string
 
-	ListID      string
-	ItemID      string
-	Kind        string
-	RecipientID string
-	Title       *string
-	Audience    *[]Principal
-	Text        *string
-	Checked     *bool
-	Position    *string
+	ListID string
+	ItemID string
+
+	CalendarID     string
+	Color          *string
+	Notes          *string
+	Location       *string
+	Start          *string
+	End            *string
+	AllDay         *bool
+	TimeZone       *string
+	RRule          *string
+	SetRRule       bool
+	Participants   *[]string
+	CustomAudience *bool
+	RecurrenceOf   string
+	RecurrenceID   string
+	Kind           string
+	RecipientID    string
+	Title          *string
+	Audience       *[]Principal
+	Text           *string
+	Checked        *bool
+	Position       *string
 
 	// Applied when the Set flag is true; nil then clears the value.
 	AssigneeID  *string
@@ -56,10 +71,19 @@ type MutationResult struct {
 	Code   string
 }
 
+// SyncInput is what a device sends: its queued changes and the versions of what it holds.
+type SyncInput struct {
+	Lists     []KnownList
+	Calendars []KnownList
+	Mutations []Mutation
+}
+
 type SyncResult struct {
-	Lists   []ListSnapshot
-	Revoked []string
-	Results []MutationResult
+	Lists            []ListSnapshot
+	Revoked          []string
+	Calendars        []Calendar
+	RevokedCalendars []string
+	Results          []MutationResult
 }
 
 // Sync applies a device's queued mutations in order, then returns every list the user may see
@@ -67,7 +91,8 @@ type SyncResult struct {
 //
 // Conflicts resolve field by field in server order: each mutation only writes the fields it
 // carries, so two people changing different fields of the same item both win.
-func (s *Store) Sync(ctx context.Context, actor string, known []KnownList, mutations []Mutation) (SyncResult, error) {
+func (s *Store) Sync(ctx context.Context, actor string, in SyncInput) (SyncResult, error) {
+	known, mutations := in.Lists, in.Mutations
 	var out SyncResult
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		out.Results = make([]MutationResult, 0, len(mutations))
@@ -107,6 +132,9 @@ func (s *Store) Sync(ctx context.Context, actor string, known []KnownList, mutat
 		}
 		if out.Revoked == nil {
 			out.Revoked = []string{}
+		}
+		if out.Calendars, out.RevokedCalendars, err = syncCalendars(ctx, tx, actor, in.Calendars); err != nil {
+			return err
 		}
 
 		_, err = tx.ExecContext(ctx, `DELETE FROM applied_mutations WHERE created_at < ?`,
@@ -227,6 +255,20 @@ func (s *Store) applyMutation(ctx context.Context, tx *sql.Tx, actor string, m M
 		return s.deleteFeedback(ctx, tx, actor, commentTargetSQL, "comments", m.TargetID)
 	case MutationDeletePhoto:
 		return s.deleteFeedback(ctx, tx, actor, photoTargetSQL, "photos", m.TargetID)
+	case MutationCreateCalendar:
+		return s.createCalendar(ctx, tx, actor, m)
+	case MutationUpdateCalendar:
+		return s.updateCalendar(ctx, tx, actor, m)
+	case MutationDeleteCalendar:
+		return s.deleteCalendar(ctx, tx, actor, m.TargetID)
+	case MutationCreateEvent:
+		return s.createEvent(ctx, tx, actor, m)
+	case MutationUpdateEvent:
+		return s.updateEvent(ctx, tx, actor, m)
+	case MutationDeleteEvent:
+		return s.deleteEvent(ctx, tx, actor, m.TargetID)
+	case MutationExcludeOccurrence:
+		return s.excludeOccurrence(ctx, tx, actor, m)
 	}
 	return invalid("unknown mutation type")
 }

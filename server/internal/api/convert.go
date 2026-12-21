@@ -181,6 +181,12 @@ func fromMutation(m Mutation) store.Mutation {
 		out.Audience = &a
 	}
 	out.AssigneeID, out.SetAssignee = fromNullable(m.AssigneeId)
+	out.CalendarID = optional(m.CalendarId)
+	out.Color, out.Notes, out.Location = m.Color, m.Notes, m.Location
+	out.Start, out.End, out.AllDay, out.TimeZone = m.Start, m.End, m.AllDay, m.TimeZone
+	out.RRule, out.SetRRule = fromNullable(m.Rrule)
+	out.Participants, out.CustomAudience = m.Participants, m.CustomAudience
+	out.RecurrenceOf, out.RecurrenceID = optional(m.RecurrenceOf), optional(m.RecurrenceId)
 	out.DueDate, out.SetDueDate = fromNullable(m.DueDate)
 	return out
 }
@@ -237,6 +243,48 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 			Reservations: reservations,
 			Comments:     comments,
 			Photos:       photos,
+		})
+	}
+	out.RevokedCalendars = r.RevokedCalendars
+	out.Calendars = make([]Calendar, 0, len(r.Calendars))
+	for _, c := range r.Calendars {
+		events := make([]CalendarEvent, 0, len(c.Events))
+		for _, e := range c.Events {
+			events = append(events, CalendarEvent{
+				Id:             e.ID,
+				CalendarId:     e.CalendarID,
+				Title:          e.Title,
+				Notes:          e.Notes,
+				Location:       e.Location,
+				Start:          e.Start,
+				End:            e.End,
+				AllDay:         e.AllDay,
+				TimeZone:       e.TimeZone,
+				Rrule:          nullableString(e.RRule),
+				Exdates:        e.Exdates,
+				RecurrenceOf:   nullableString(e.RecurrenceOf),
+				RecurrenceId:   nullableString(e.RecurrenceID),
+				Participants:   e.Participants,
+				CustomAudience: e.CustomAudience,
+				Audience:       toAudience(e.Audience),
+				CreatedBy:      e.CreatedBy,
+				UpdatedAt:      e.UpdatedAt,
+				CanDelete:      e.CanDelete,
+				CanShare:       e.CanShare,
+			})
+		}
+		out.Calendars = append(out.Calendars, Calendar{
+			Id:           c.ID,
+			Name:         c.Name,
+			Color:        c.Color,
+			OwnerId:      c.OwnerID,
+			Audience:     toAudience(c.Audience),
+			Version:      c.Version,
+			CanManage:    c.CanManage,
+			CanAddEvents: c.CanAddEvents,
+			Full:         c.Full,
+			Events:       events,
+			EventIds:     c.EventIDs,
 		})
 	}
 	for _, res := range r.Results {

@@ -565,16 +565,41 @@ export interface components {
             /** @description Client-generated UUID; makes replays idempotent. */
             id: string;
             /** @enum {string} */
-            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem" | "addComment" | "editComment" | "deleteComment" | "deletePhoto";
+            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem" | "addComment" | "editComment" | "deleteComment" | "deletePhoto" | "createCalendar" | "updateCalendar" | "deleteCalendar" | "createEvent" | "updateEvent" | "deleteEvent" | "excludeOccurrence";
             /**
              * @description The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
-             *     photo (deletePhoto) or item (all others) id; client-generated on create.
+             *     photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
+             *     event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+             *     client-generated on create.
              */
             targetId: string;
             /** @description createItem only. */
             listId?: string;
             /** @description addComment only. */
             itemId?: string;
+            /** @description createEvent; updateEvent to move an event (creator only). */
+            calendarId?: string;
+            /** @description Calendar colour, "#rrggbb". */
+            color?: string;
+            notes?: string;
+            location?: string;
+            /** @description Local wall-clock time "YYYY-MM-DDTHH:MM", or "YYYY-MM-DD" for all-day events. */
+            start?: string;
+            /** @description Same format as start; inclusive last day for all-day events. */
+            end?: string;
+            allDay?: boolean;
+            /** @description IANA zone the wall-clock times are in, e.g. Europe/Brussels. */
+            timeZone?: string;
+            /** @description RFC 5545 RRULE value without DTSTART, e.g. "FREQ=WEEKLY;BYDAY=TU"; null stops repeating. */
+            rrule?: string | null;
+            /** @description The people an event is for (user ids, child profiles included). */
+            participants?: string[];
+            /** @description Events only. False uses the calendar's audience; true uses `audience` (creator only). */
+            customAudience?: boolean;
+            /** @description createEvent of a changed single occurrence; the series it belongs to. */
+            recurrenceOf?: string;
+            /** @description The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence. */
+            recurrenceId?: string;
             kind?: components["schemas"]["ListKind"];
             title?: string;
             audience?: components["schemas"]["Audience"];
@@ -598,6 +623,8 @@ export interface components {
         SyncRequest: {
             known: components["schemas"]["KnownList"][];
             mutations: components["schemas"]["Mutation"][];
+            /** @description Calendars held by the device, with the version of its copy. Missing means none. */
+            calendars?: components["schemas"]["KnownList"][];
         };
         ListItem: {
             id: string;
@@ -673,7 +700,57 @@ export interface components {
              */
             thumb: string;
         };
+        /**
+         * @description A calendar as the current user may see it. When it changed since the device's version, `events`
+         *     holds the changed events (all of them when `full`), and `eventIds` every event still visible:
+         *     the device drops the others.
+         */
+        Calendar: {
+            id: string;
+            name: string;
+            color: string;
+            ownerId: string;
+            audience: components["schemas"]["Audience"];
+            /** Format: int64 */
+            version: number;
+            /** @description Rename, recolour, reshare, delete. */
+            canManage: boolean;
+            /** @description False for a calendar seen only through events shared with the user. */
+            canAddEvents: boolean;
+            full: boolean;
+            events: components["schemas"]["CalendarEvent"][];
+            eventIds: string[];
+        };
+        CalendarEvent: {
+            id: string;
+            calendarId: string;
+            title: string;
+            notes: string;
+            location: string;
+            start: string;
+            end: string;
+            allDay: boolean;
+            timeZone: string;
+            rrule: string | null;
+            /** @description Original starts of removed occurrences. */
+            exdates: string[];
+            /** @description Set on a changed single occurrence; it replaces the occurrence starting at recurrenceId. */
+            recurrenceOf: string | null;
+            recurrenceId: string | null;
+            participants: string[];
+            customAudience: boolean;
+            audience: components["schemas"]["Audience"];
+            createdBy: string;
+            /** Format: date-time */
+            updatedAt: string;
+            canDelete: boolean;
+            /** @description May change who sees it or move it to another calendar. */
+            canShare: boolean;
+        };
         SyncResponse: {
+            /** @description Visible calendars that changed since the device's version. */
+            calendars: components["schemas"]["Calendar"][];
+            revokedCalendars: string[];
             lists: components["schemas"]["ListSnapshot"][];
             revoked: string[];
             results: components["schemas"]["MutationResult"][];
