@@ -20,6 +20,42 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for Accent.
+const (
+	Amber      Accent = "amber"
+	Blue       Accent = "blue"
+	Green      Accent = "green"
+	Pink       Accent = "pink"
+	Purple     Accent = "purple"
+	Slate      Accent = "slate"
+	Teal       Accent = "teal"
+	Terracotta Accent = "terracotta"
+)
+
+// Valid indicates whether the value is a known member of the Accent enum.
+func (e Accent) Valid() bool {
+	switch e {
+	case Amber:
+		return true
+	case Blue:
+		return true
+	case Green:
+		return true
+	case Pink:
+		return true
+	case Purple:
+		return true
+	case Slate:
+		return true
+	case Teal:
+		return true
+	case Terracotta:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	Ok HealthStatus = "ok"
@@ -308,6 +344,27 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for Theme.
+const (
+	Dark   Theme = "dark"
+	Light  Theme = "light"
+	System Theme = "system"
+)
+
+// Valid indicates whether the value is a known member of the Theme enum.
+func (e Theme) Valid() bool {
+	switch e {
+	case Dark:
+		return true
+	case Light:
+		return true
+	case System:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetPhotoParamsSize.
 const (
 	GetPhotoParamsSizeFull  GetPhotoParamsSize = "full"
@@ -325,6 +382,9 @@ func (e GetPhotoParamsSize) Valid() bool {
 		return false
 	}
 }
+
+// Accent The app's main colour.
+type Accent string
 
 // Audience Who can see something. Empty means only the person (and guardians).
 type Audience = []Principal
@@ -540,6 +600,9 @@ type ManagedProfileInput struct {
 
 // Me defines model for Me.
 type Me struct {
+	// Accent The app's main colour.
+	Accent Accent `json:"accent"`
+
 	// Birthdate YYYY-MM-DD.
 	Birthdate nullable.Nullable[string] `json:"birthdate"`
 
@@ -554,6 +617,9 @@ type Me struct {
 
 	// Locale Preferred UI language; null means "follow the device".
 	Locale nullable.Nullable[MeLocale] `json:"locale"`
+
+	// Theme Light or dark appearance; system follows the device.
+	Theme Theme `json:"theme"`
 }
 
 // MeLocale Preferred UI language; null means "follow the device".
@@ -731,6 +797,9 @@ type PrincipalType string
 
 // ProfileUpdate Absent fields are unchanged; null clears.
 type ProfileUpdate struct {
+	// Accent The app's main colour.
+	Accent *Accent `json:"accent,omitempty"`
+
 	// Birthdate YYYY-MM-DD.
 	Birthdate nullable.Nullable[string] `json:"birthdate,omitempty"`
 
@@ -738,6 +807,9 @@ type ProfileUpdate struct {
 	BirthdateAudience *Audience                              `json:"birthdateAudience,omitempty"`
 	DisplayName       *string                                `json:"displayName,omitempty"`
 	Locale            nullable.Nullable[ProfileUpdateLocale] `json:"locale,omitempty"`
+
+	// Theme Light or dark appearance; system follows the device.
+	Theme *Theme `json:"theme,omitempty"`
 }
 
 // ProfileUpdateLocale defines model for ProfileUpdate.Locale.
@@ -784,6 +856,9 @@ type SyncResponse struct {
 	Revoked          []string         `json:"revoked"`
 	RevokedCalendars []string         `json:"revokedCalendars"`
 }
+
+// Theme Light or dark appearance; system follows the device.
+type Theme string
 
 // UserRef defines model for UserRef.
 type UserRef struct {
