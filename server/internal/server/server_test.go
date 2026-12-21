@@ -338,7 +338,7 @@ func TestPhotoEndpoints(t *testing.T) {
 		{"not a JPEG", "0193f0c2-0000-7000-8000-0000000000c2", fields, []byte("GIF89a"), thumb, http.StatusBadRequest},
 		{"too wide", "0193f0c2-0000-7000-8000-0000000000c3", map[string]string{"itemId": item, "width": "4000", "height": "10"}, full, thumb, http.StatusBadRequest},
 		{"unknown item", "0193f0c2-0000-7000-8000-0000000000c4", map[string]string{"itemId": "0193f0c2-0000-7000-8000-0000000000ee", "width": "10", "height": "10"}, full, thumb, http.StatusNotFound},
-		{"over 5 MB", "0193f0c2-0000-7000-8000-0000000000c5", fields, append(full, make([]byte, 6<<20)...), thumb, http.StatusRequestEntityTooLarge},
+		{"photo over 4 MB", "0193f0c2-0000-7000-8000-0000000000c5", fields, append(full, make([]byte, 4<<20)...), thumb, http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		if status, res := upload(c.id, c.fields, c.full, c.thumb); status != c.want {
