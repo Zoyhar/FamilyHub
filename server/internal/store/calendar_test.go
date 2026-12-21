@@ -266,7 +266,7 @@ func TestLeavingAHouseholdHidesItsEvents(t *testing.T) {
 	if got := eventIDs(findCalendar(before, personal)); !slices.Equal(got, sorted(forBob, forThelen)) {
 		t.Fatalf("bob sees both: %v", got)
 	}
-	if err := f.s.RemoveMember(ctx, f.thelen.ID, f.bob.ID, f.alice.ID); err != nil {
+	if err := f.s.RemoveMember(ctx, f.thelen.ID, f.alice.ID, f.bob.ID); err != nil {
 		t.Fatal(err)
 	}
 	after := f.calendars(t, f.bob, knownCalendars(before)...)
