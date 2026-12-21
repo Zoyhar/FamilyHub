@@ -13,7 +13,7 @@ COPY web ./
 ARG VERSION=dev
 RUN FAMILYHUB_VERSION=$VERSION pnpm build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
