@@ -1,4 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { CalendarMeta } from '../calendar/apply';
+import type { CalendarEvent } from '../calendar/occurrences';
 import type { ListSnapshot, Mutation } from './apply';
 
 export interface OutboxEntry {
@@ -29,6 +31,8 @@ class LocalDatabase extends Dexie {
 	outbox!: EntityTable<OutboxEntry, 'seq'>;
 	uploads!: EntityTable<PendingUpload, 'id'>;
 	thumbs!: EntityTable<CachedThumb, 'id'>;
+	calendars!: EntityTable<CalendarMeta, 'id'>;
+	events!: EntityTable<CalendarEvent, 'id'>;
 
 	constructor() {
 		super('familyhub');
@@ -37,6 +41,7 @@ class LocalDatabase extends Dexie {
 		this.version(2)
 			.stores({ lists: 'id', outbox: '++seq', uploads: 'id', thumbs: 'id' })
 			.upgrade((tx) => tx.table('lists').clear());
+		this.version(3).stores({ calendars: 'id', events: 'id, calendarId' });
 	}
 }
 
@@ -44,7 +49,8 @@ export const localDb = new LocalDatabase();
 
 /** Wipes everything stored for the previous account (sign-in as someone else). */
 export async function clearLocalData(): Promise<void> {
-	await localDb.transaction('rw', [localDb.lists, localDb.outbox, localDb.uploads, localDb.thumbs], async () => {
-		await Promise.all([localDb.lists.clear(), localDb.outbox.clear(), localDb.uploads.clear(), localDb.thumbs.clear()]);
+	const tables = [localDb.lists, localDb.outbox, localDb.uploads, localDb.thumbs, localDb.calendars, localDb.events];
+	await localDb.transaction('rw', tables, async () => {
+		await Promise.all(tables.map((t) => t.clear()));
 	});
 }

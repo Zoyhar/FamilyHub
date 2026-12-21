@@ -1,0 +1,100 @@
+import { RRule } from 'rrule';
+import type { components } from '../api/schema';
+import { formatWall, fromFloating, instant, parseWall, toFloating } from './time';
+
+export type CalendarEvent = components['schemas']['CalendarEvent'];
+
+export interface Occurrence {
+	event: CalendarEvent;
+	/** The series an occurrence belongs to (the event itself when it doesn't repeat). */
+	seriesId: string;
+	/** Original start within its series; null for one-off events. */
+	recurrenceId: string | null;
+	startWall: string;
+	endWall: string;
+	start: Date;
+	end: Date;
+	allDay: boolean;
+}
+
+const DAY = 86_400_000;
+
+/** All-day dates are not tied to a zone: they start at local midnight wherever the device is. */
+function localMidnight(date: string): Date {
+	const w = parseWall(date);
+	return new Date(w.y, w.m - 1, w.d);
+}
+
+function occurrence(e: CalendarEvent, startWall: string, durationMs: number, seriesId: string, recurrenceId: string | null): Occurrence {
+	const endWall = formatWall(fromFloating(new Date(toFloating(parseWall(startWall)).getTime() + durationMs)), e.allDay);
+	if (e.allDay) {
+		const start = localMidnight(startWall);
+		const last = localMidnight(endWall);
+		return { event: e, seriesId, recurrenceId, startWall, endWall, start, end: new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1), allDay: true };
+	}
+	return {
+		event: e,
+		seriesId,
+		recurrenceId,
+		startWall,
+		endWall,
+		start: instant(parseWall(startWall), e.timeZone),
+		end: instant(parseWall(endWall), e.timeZone),
+		allDay: false
+	};
+}
+
+/** The rule of a series, anchored on floating wall-clock times. */
+export function ruleOf(e: CalendarEvent): RRule | null {
+	if (!e.rrule) return null;
+	try {
+		return new RRule({ ...RRule.parseString(e.rrule), dtstart: toFloating(parseWall(e.start)) });
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Every occurrence overlapping [from, to), with exceptions applied: removed dates are skipped and
+ * changed occurrences replace the original ones.
+ */
+export function occurrencesBetween(events: Iterable<CalendarEvent>, from: Date, to: Date): Occurrence[] {
+	const all = [...events];
+	const changed = new Set(all.filter((e) => e.recurrenceOf).map((e) => `${e.recurrenceOf}|${e.recurrenceId}`));
+	const out: Occurrence[] = [];
+	const overlaps = (o: Occurrence) => o.start < to && o.end > from;
+
+	for (const e of all) {
+		const durationMs = toFloating(parseWall(e.end)).getTime() - toFloating(parseWall(e.start)).getTime();
+		if (e.recurrenceOf) {
+			const o = occurrence(e, e.start, durationMs, e.recurrenceOf, e.recurrenceId);
+			if (overlaps(o)) out.push(o);
+			continue;
+		}
+		const rule = ruleOf(e);
+		if (!rule) {
+			const o = occurrence(e, e.start, durationMs, e.id, null);
+			if (overlaps(o)) out.push(o);
+			continue;
+		}
+		// Floating bounds, widened so zone offsets and the event's length can't hide an overlap.
+		const after = new Date(from.getTime() - durationMs - 2 * DAY);
+		const before = new Date(to.getTime() + 2 * DAY);
+		const exdates = new Set(e.exdates);
+		for (const d of rule.between(after, before, true)) {
+			const wall = formatWall(fromFloating(d), e.allDay);
+			if (exdates.has(wall) || changed.has(`${e.id}|${wall}`)) continue;
+			const o = occurrence(e, wall, durationMs, e.id, wall);
+			if (overlaps(o)) out.push(o);
+		}
+	}
+	return out.sort((a, b) => a.start.getTime() - b.start.getTime() || Number(b.allDay) - Number(a.allDay));
+}
+
+/** Whether a series has an occurrence starting at wall (exceptions ignored). */
+export function occursAt(e: CalendarEvent, wall: string): boolean {
+	const rule = ruleOf(e);
+	if (!rule) return e.start === wall;
+	const t = toFloating(parseWall(wall));
+	return rule.between(t, t, true).length > 0;
+}

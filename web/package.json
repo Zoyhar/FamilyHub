@@ -34,6 +34,7 @@
 		"node": ">=22"
 	},
 	"dependencies": {
-		"dexie": "^4.4.7"
+		"dexie": "^4.4.7",
+		"rrule": "2.8.1"
 	}
 }

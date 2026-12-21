@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: MIT
 servers:
@@ -1004,18 +1004,59 @@ components:
           description: Client-generated UUID; makes replays idempotent.
         type:
           type: string
-          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem, addComment, editComment, deleteComment, deletePhoto]
+          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem, addComment, editComment, deleteComment, deletePhoto, createCalendar, updateCalendar, deleteCalendar, createEvent, updateEvent, deleteEvent, excludeOccurrence]
         targetId:
           type: string
           description: |
             The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
-            photo (deletePhoto) or item (all others) id; client-generated on create.
+            photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
+            event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+            client-generated on create.
         listId:
           type: string
           description: createItem only.
         itemId:
           type: string
           description: addComment only.
+        calendarId:
+          type: string
+          description: createEvent; updateEvent to move an event (creator only).
+        color:
+          type: string
+          description: Calendar colour, "#rrggbb".
+        notes:
+          type: string
+        location:
+          type: string
+        start:
+          type: string
+          description: Local wall-clock time "YYYY-MM-DDTHH:MM", or "YYYY-MM-DD" for all-day events.
+        end:
+          type: string
+          description: Same format as start; inclusive last day for all-day events.
+        allDay:
+          type: boolean
+        timeZone:
+          type: string
+          description: IANA zone the wall-clock times are in, e.g. Europe/Brussels.
+        rrule:
+          type: string
+          nullable: true
+          description: RFC 5545 RRULE value without DTSTART, e.g. "FREQ=WEEKLY;BYDAY=TU"; null stops repeating.
+        participants:
+          type: array
+          items:
+            type: string
+          description: The people an event is for (user ids, child profiles included).
+        customAudience:
+          type: boolean
+          description: Events only. False uses the calendar's audience; true uses `audience` (creator only).
+        recurrenceOf:
+          type: string
+          description: createEvent of a changed single occurrence; the series it belongs to.
+        recurrenceId:
+          type: string
+          description: The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence.
         kind:
           $ref: "#/components/schemas/ListKind"
         title:
@@ -1067,6 +1108,12 @@ components:
           maxItems: 500
           items:
             $ref: "#/components/schemas/Mutation"
+        calendars:
+          type: array
+          maxItems: 500
+          description: Calendars held by the device, with the version of its copy. Missing means none.
+          items:
+            $ref: "#/components/schemas/KnownList"
 
     ListItem:
       type: object
@@ -1210,10 +1257,113 @@ components:
           format: binary
           description: At most 480 px on the long side, 300 KB.
 
+    Calendar:
+      type: object
+      description: |
+        A calendar as the current user may see it. When it changed since the device's version, `events`
+        holds the changed events (all of them when `full`), and `eventIds` every event still visible:
+        the device drops the others.
+      required: [id, name, color, ownerId, audience, version, canManage, canAddEvents, full, events, eventIds]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        ownerId:
+          type: string
+        audience:
+          $ref: "#/components/schemas/Audience"
+        version:
+          type: integer
+          format: int64
+        canManage:
+          type: boolean
+          description: Rename, recolour, reshare, delete.
+        canAddEvents:
+          type: boolean
+          description: False for a calendar seen only through events shared with the user.
+        full:
+          type: boolean
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/CalendarEvent"
+        eventIds:
+          type: array
+          items:
+            type: string
+
+    CalendarEvent:
+      type: object
+      required: [id, calendarId, title, notes, location, start, end, allDay, timeZone, rrule, exdates, recurrenceOf, recurrenceId, participants, customAudience, audience, createdBy, updatedAt, canDelete, canShare]
+      properties:
+        id:
+          type: string
+        calendarId:
+          type: string
+        title:
+          type: string
+        notes:
+          type: string
+        location:
+          type: string
+        start:
+          type: string
+        end:
+          type: string
+        allDay:
+          type: boolean
+        timeZone:
+          type: string
+        rrule:
+          type: string
+          nullable: true
+        exdates:
+          type: array
+          description: Original starts of removed occurrences.
+          items:
+            type: string
+        recurrenceOf:
+          type: string
+          nullable: true
+          description: Set on a changed single occurrence; it replaces the occurrence starting at recurrenceId.
+        recurrenceId:
+          type: string
+          nullable: true
+        participants:
+          type: array
+          items:
+            type: string
+        customAudience:
+          type: boolean
+        audience:
+          $ref: "#/components/schemas/Audience"
+        createdBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+        canDelete:
+          type: boolean
+        canShare:
+          type: boolean
+          description: May change who sees it or move it to another calendar.
+
     SyncResponse:
       type: object
-      required: [lists, revoked, results]
+      required: [lists, revoked, results, calendars, revokedCalendars]
       properties:
+        calendars:
+          type: array
+          description: Visible calendars that changed since the device's version.
+          items:
+            $ref: "#/components/schemas/Calendar"
+        revokedCalendars:
+          type: array
+          items:
+            type: string
         lists:
           type: array
           items:

@@ -32,7 +32,7 @@ func dueOn(v *string) func(*Mutation) { return func(m *Mutation) { m.DueDate, m.
 
 func (f *family) sync(t *testing.T, u User, known []KnownList, muts ...Mutation) SyncResult {
 	t.Helper()
-	res, err := f.s.Sync(context.Background(), u.ID, known, muts)
+	res, err := f.s.Sync(context.Background(), u.ID, SyncInput{Lists: known, Mutations: muts})
 	if err != nil {
 		t.Fatal(err)
 	}

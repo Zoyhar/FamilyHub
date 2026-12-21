@@ -404,7 +404,11 @@ func (s *Server) Sync(ctx context.Context, req SyncRequestObject) (SyncResponseO
 	if err != nil {
 		return nil, err
 	}
-	if len(req.Body.Mutations) > maxSyncMutations || len(req.Body.Known) > maxSyncKnown {
+	var calendars []KnownList
+	if req.Body.Calendars != nil {
+		calendars = *req.Body.Calendars
+	}
+	if len(req.Body.Mutations) > maxSyncMutations || len(req.Body.Known) > maxSyncKnown || len(calendars) > maxSyncKnown {
 		return nil, &store.InvalidError{Message: "too many mutations or known lists in one sync"}
 	}
 	known := make([]store.KnownList, 0, len(req.Body.Known))
@@ -415,7 +419,11 @@ func (s *Server) Sync(ctx context.Context, req SyncRequestObject) (SyncResponseO
 	for _, m := range req.Body.Mutations {
 		mutations = append(mutations, fromMutation(m))
 	}
-	res, err := s.store.Sync(ctx, uid, known, mutations)
+	in := store.SyncInput{Lists: known, Mutations: mutations, Calendars: make([]store.KnownList, 0, len(calendars))}
+	for _, k := range calendars {
+		in.Calendars = append(in.Calendars, store.KnownList{ID: k.Id, Version: k.Version})
+	}
+	res, err := s.store.Sync(ctx, uid, in)
 	if err != nil {
 		return nil, err
 	}
