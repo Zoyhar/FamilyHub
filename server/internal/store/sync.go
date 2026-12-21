@@ -28,8 +28,9 @@ type Mutation struct {
 	Type     string
 	TargetID string
 
-	ListID string
-	ItemID string
+	ListID  string
+	ItemID  string
+	EventID string
 
 	CalendarID     string
 	Color          *string
@@ -45,6 +46,8 @@ type Mutation struct {
 	CustomAudience *bool
 	RecurrenceOf   string
 	RecurrenceID   string
+	Place          *Place
+	ClearPlace     bool
 	Kind           string
 	RecipientID    string
 	Title          *string
@@ -252,9 +255,9 @@ func (s *Store) applyMutation(ctx context.Context, tx *sql.Tx, actor string, m M
 	case MutationEditComment:
 		return s.editComment(ctx, tx, actor, m)
 	case MutationDeleteComment:
-		return s.deleteFeedback(ctx, tx, actor, commentTargetSQL, "comments", m.TargetID)
+		return s.deleteFeedback(ctx, tx, actor, "comments", "author_id", m.TargetID)
 	case MutationDeletePhoto:
-		return s.deleteFeedback(ctx, tx, actor, photoTargetSQL, "photos", m.TargetID)
+		return s.deleteFeedback(ctx, tx, actor, "photos", "uploaded_by", m.TargetID)
 	case MutationCreateCalendar:
 		return s.createCalendar(ctx, tx, actor, m)
 	case MutationUpdateCalendar:

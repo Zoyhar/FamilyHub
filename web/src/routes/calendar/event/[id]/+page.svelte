@@ -2,11 +2,13 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { dayHeading, describeRule, timeRange } from '#lib/calendar/format.js';
+	import { dayHeading, describeRule, mapsUrl, timeRange } from '#lib/calendar/format.js';
 	import { occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
 	import { splitRule } from '#lib/calendar/rules.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
+	import { session } from '#lib/session.svelte.js';
+	import Feedback from '#lib/lists/Feedback.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import ScopeChoice, { type Scope } from '#lib/calendar/ScopeChoice.svelte';
 	import SyncStatus from '#lib/lists/SyncStatus.svelte';
@@ -31,7 +33,12 @@
 		const occs = occurrencesBetween([event], from, to);
 		return occs.find((o) => o.startWall === wall) ?? occs[0];
 	});
-	const recurrenceId = $derived(event?.recurrenceOf ? event.recurrenceId : repeating ? (at ?? event?.start) : null);
+	const recurrenceId = $derived(event?.recurrenceOf ? event.recurrenceId : repeating ? (at ?? event?.start ?? null) : null);
+
+	// Comments and photos of a repeating event belong to one occurrence and travel with the series.
+	const feedbackOf = $derived(repeating ? series : event);
+	const photos = $derived(feedbackOf?.photos.filter((p) => p.recurrenceId === recurrenceId) ?? []);
+	const comments = $derived(feedbackOf?.comments.filter((c) => c.recurrenceId === recurrenceId) ?? []);
 
 	let asking = $state(false);
 
@@ -85,7 +92,15 @@
 	{#if event.location}
 		<section class="section">
 			<h2>{t('calendar.event.location')}</h2>
-			<p>{event.location}</p>
+			{#if event.place}
+				<a class="place" href={mapsUrl(event.place)} target="_blank" rel="noopener noreferrer">
+					<strong>{event.location}</strong>
+					{#if event.place.address !== event.location}<span>{event.place.address}</span>{/if}
+					<span class="open">{t('calendar.place.openInMaps')}</span>
+				</a>
+			{:else}
+				<p>{event.location}</p>
+			{/if}
 		</section>
 	{/if}
 	{#if event.participants.length > 0}
@@ -120,6 +135,18 @@
 				<button class="button danger" onclick={() => ask('delete')}>{t('calendar.event.delete')}</button>
 			{/if}
 		</div>
+	{/if}
+
+	{#if feedbackOf}
+		{@const target = feedbackOf.id}
+		<Feedback
+			{photos}
+			{comments}
+			canModerate={calendar?.ownerId === session.me?.id}
+			addPhoto={(p) => listSync.addPhoto({ eventId: target, recurrenceId }, p)}
+			addComment={(text) =>
+				listSync.mutate({ type: 'addComment', targetId: crypto.randomUUID(), eventId: target, text, ...(recurrenceId ? { recurrenceId } : {}) })}
+		/>
 	{/if}
 {:else if listSync.ready}
 	<p class="error">{t('calendar.event.notFound')}</p>
@@ -174,6 +201,24 @@
 
 	.notes {
 		white-space: pre-wrap;
+	}
+
+	.place {
+		display: grid;
+		gap: 2px;
+		color: inherit;
+		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+
+	.place span {
+		color: var(--text-muted);
+		font-size: 14px;
+	}
+
+	.place .open {
+		color: var(--accent);
+		font-weight: 600;
 	}
 
 	.people {

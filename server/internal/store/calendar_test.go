@@ -278,3 +278,126 @@ func TestLeavingAHouseholdHidesItsEvents(t *testing.T) {
 		t.Fatalf("and then nothing more: %+v", res.Calendars)
 	}
 }
+
+func withPlace(p *Place) func(*Mutation) { return func(m *Mutation) { m.Place = p } }
+
+func TestEventPlace(t *testing.T) {
+	f := newFamily(t)
+	family := f.newCalendar(t, f.alice, Principal{Type: PrincipalHousehold, ID: f.thelen.ID})
+	hall := &Place{ID: "google:ChIJabc", Address: "Av. Edison 1, 1300 Wavre", Lat: 50.71, Lng: 4.6}
+	event := f.newEvent(t, f.alice, family, withPlace(hall))
+
+	place := func() *Place {
+		for _, e := range findCalendar(f.calendars(t, f.bob), family).Events {
+			if e.ID == event {
+				return e.Place
+			}
+		}
+		t.Fatal("event not found")
+		return nil
+	}
+	if got := place(); got == nil || *got != *hall {
+		t.Fatalf("place = %+v", got)
+	}
+	f.syncApplied(t, f.bob, mut(MutationUpdateEvent, event, func(m *Mutation) { m.ClearPlace = true }))
+	if got := place(); got != nil {
+		t.Fatalf("cleared place = %+v", got)
+	}
+	for name, p := range map[string]*Place{
+		"made-up id":  {ID: "home", Address: "x", Lat: 1, Lng: 1},
+		"no address":  {ID: "osm:N1", Address: " ", Lat: 1, Lng: 1},
+		"off the map": {ID: "osm:N1", Address: "x", Lat: 91, Lng: 1},
+	} {
+		if got := codes(f.sync(t, f.alice, nil, mut(MutationUpdateEvent, event, withPlace(p)))); got[0] != "rejected:invalid_request" {
+			t.Errorf("%s: %s", name, got[0])
+		}
+	}
+}
+
+func onEvent(eventID, recurrenceID string) func(*Mutation) {
+	return func(m *Mutation) { m.EventID, m.RecurrenceID = eventID, recurrenceID }
+}
+
+// Comments and photos belong to one occurrence of a repeating event, and leave with it.
+func TestOccurrenceFeedback(t *testing.T) {
+	f := newFamily(t)
+	ctx := context.Background()
+	family := f.newCalendar(t, f.alice, Principal{Type: PrincipalHousehold, ID: f.thelen.ID})
+	judo := f.newEvent(t, f.alice, family, at("2027-03-16T18:30", "2027-03-16T19:30"), repeating("FREQ=WEEKLY;BYDAY=TU"))
+	party := f.newEvent(t, f.alice, family)
+	moved := id.New()
+	f.syncApplied(t, f.bob, mut(MutationCreateEvent, moved, occurrence(judo, "2027-03-30T18:30"), withTitle("Judo (stage)"), at("2027-03-30T14:00", "2027-03-30T16:00")))
+
+	kimono, stage, cake := id.New(), id.New(), id.New()
+	f.syncApplied(t, f.bob, mut(MutationAddComment, kimono, onEvent(judo, "2027-03-23T18:30"), withText("Prendre le kimono")))
+	f.syncApplied(t, f.gina, mut(MutationAddComment, stage, onEvent(judo, "2027-03-30T18:30"), withText("Stage toute l’après-midi")))
+	f.syncApplied(t, f.bob, mut(MutationAddComment, cake, onEvent(party, ""), withText("Je fais le gâteau")))
+	photo := id.New()
+	if _, err := f.s.AddPhoto(ctx, f.gina.ID, PhotoInput{ID: photo, EventID: judo, RecurrenceID: "2027-03-23T18:30", Width: 800, Height: 600}); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		who  User
+		m    Mutation
+		want string
+	}{
+		{"not an occurrence", f.bob, mut(MutationAddComment, id.New(), onEvent(judo, "2027-03-24T18:30"), withText("x")), "rejected:invalid_request"},
+		{"a one-off has no occurrences", f.bob, mut(MutationAddComment, id.New(), onEvent(party, "2027-01-10T10:00"), withText("x")), "rejected:invalid_request"},
+		{"through the changed occurrence's own id", f.bob, mut(MutationAddComment, id.New(), onEvent(moved, ""), withText("x")), "rejected:invalid_request"},
+		{"outsider", f.carol, mut(MutationAddComment, id.New(), onEvent(judo, "2027-03-23T18:30"), withText("x")), "rejected:not_found"},
+		{"member can't delete another's", f.gina, mut(MutationDeleteComment, kimono), "rejected:forbidden"},
+		{"calendar owner can", f.alice, mut(MutationDeleteComment, cake), "applied:"},
+	}
+	for _, tc := range tests {
+		if got := codes(f.sync(t, tc.who, nil, tc.m)); got[0] != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got[0], tc.want)
+		}
+	}
+	if err := f.s.CanSeePhoto(ctx, f.carol.ID, photo); err == nil {
+		t.Error("an outsider can download an event photo")
+	}
+
+	byID := func() map[string]Event {
+		out := map[string]Event{}
+		for _, e := range findCalendar(f.calendars(t, f.bob), family).Events {
+			out[e.ID] = e
+		}
+		return out
+	}
+	series := byID()[judo]
+	got := map[string]string{}
+	for _, c := range series.Comments {
+		got[c.ID] = *c.RecurrenceID
+	}
+	if len(got) != 2 || got[kimono] != "2027-03-23T18:30" || got[stage] != "2027-03-30T18:30" ||
+		len(series.Photos) != 1 || *series.Photos[0].RecurrenceID != "2027-03-23T18:30" {
+		t.Fatalf("series feedback: %v %+v", got, series.Photos)
+	}
+	if e := byID()[moved]; len(e.Comments) != 0 {
+		t.Fatalf("a changed occurrence's comments travel with its series: %+v", e.Comments)
+	}
+
+	// Removing the 23rd takes its comment and photo; the photo's files go to the trash.
+	f.syncApplied(t, f.alice, mut(MutationExcludeOccurrence, judo, func(m *Mutation) { m.RecurrenceID = "2027-03-23T18:30" }))
+	if trash := must[[]string](t)(f.s.TakeMediaTrash(ctx, 10)); !slices.Equal(trash, []string{photo}) {
+		t.Fatalf("trash = %v", trash)
+	}
+	if cs := byID()[judo].Comments; len(cs) != 1 || cs[0].ID != stage {
+		t.Fatalf("after removing an occurrence: %+v", cs)
+	}
+
+	// Moving the series to Wednesdays: the 30th is gone, and so is its comment.
+	f.syncApplied(t, f.alice, mut(MutationUpdateEvent, judo, at("2027-03-17T18:30", "2027-03-17T19:30"), repeating("FREQ=WEEKLY;BYDAY=WE")))
+	if cs := byID()[judo].Comments; len(cs) != 0 {
+		t.Fatalf("comments of vanished occurrences: %+v", cs)
+	}
+
+	f.syncApplied(t, f.bob, mut(MutationAddComment, id.New(), onEvent(judo, "2027-03-24T18:30"), withText("Mercredi alors")))
+	f.syncApplied(t, f.alice, mut(MutationDeleteEvent, judo))
+	var left int
+	if err := f.s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM comments WHERE object_type = 'event'`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("comments left after deleting the series and the party's: %d %v", left, err)
+	}
+}

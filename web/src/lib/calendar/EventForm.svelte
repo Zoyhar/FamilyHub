@@ -4,6 +4,7 @@
 	import { session } from '#lib/session.svelte.js';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
+	import LocationField from './LocationField.svelte';
 	import type { CalendarMeta } from './apply.js';
 	import { weekdayName } from './format.js';
 	import { isValid, shiftEnd, wallsOf, type EventValues } from './form.js';
@@ -169,10 +170,7 @@
 		</div>
 	</div>
 
-	<label class="field">
-		{t('calendar.event.location')}
-		<input bind:value={values.location} maxlength="300" />
-	</label>
+	<LocationField bind:location={values.location} bind:place={values.place} />
 	<label class="field">
 		{t('calendar.event.notes')}
 		<textarea bind:value={values.notes} rows="3" maxlength="5000"></textarea>

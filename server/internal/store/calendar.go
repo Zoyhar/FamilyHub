@@ -71,6 +71,34 @@ type Event struct {
 	UpdatedAt      time.Time
 	CanDelete      bool
 	CanShare       bool
+	Place          *Place
+	Comments       []Comment
+	Photos         []Photo
+}
+
+// Place is where an event happens, as found by the address search.
+type Place struct {
+	ID      string  `json:"id"`
+	Address string  `json:"address"`
+	Lat     float64 `json:"lat"`
+	Lng     float64 `json:"lng"`
+}
+
+func placeJSON(p *Place) (sql.NullString, error) {
+	if p == nil {
+		return sql.NullString{}, nil
+	}
+	if !(strings.HasPrefix(p.ID, "google:") || strings.HasPrefix(p.ID, "osm:")) || len(p.ID) > 300 {
+		return sql.NullString{}, invalid("place.id must come from the address search")
+	}
+	if strings.TrimSpace(p.Address) == "" || utf8.RuneCountInString(p.Address) > maxEventLocation {
+		return sql.NullString{}, invalid("place.address is required and at most 300 characters")
+	}
+	if p.Lat < -90 || p.Lat > 90 || p.Lng < -180 || p.Lng > 180 {
+		return sql.NullString{}, invalid("place has an impossible position")
+	}
+	b, err := json.Marshal(p)
+	return sql.NullString{String: string(b), Valid: true}, err
 }
 
 // inAudienceSQL is true when ?1 is in the audience of the given object.
@@ -396,16 +424,20 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	if _, err := t.check(); err != nil {
 		return err
 	}
+	place, err := placeJSON(m.Place)
+	if err != nil {
+		return err
+	}
 
 	v, err := nextVersion(ctx, tx)
 	if err != nil {
 		return err
 	}
 	now := s.now().Format(timeLayout)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO events (id, calendar_id, title, notes, location, start_at, end_at, all_day,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO events (id, calendar_id, title, notes, location, place, start_at, end_at, all_day,
 		time_zone, rrule, recurrence_of, recurrence_id, custom_audience, created_by, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.TargetID, calendarID, title, notes, location, t.start, t.end, t.allDay, t.zone, nullString(t.rrule),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.TargetID, calendarID, title, notes, location, place, t.start, t.end, t.allDay, t.zone, nullString(t.rrule),
 		recurrenceOf, recurrenceID, custom, actor, v, now, now); err != nil {
 		return err
 	}
@@ -465,6 +497,16 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 			return err
 		}
 		set(f.col, v)
+	}
+
+	if m.ClearPlace {
+		set("place", nil)
+	} else if m.Place != nil {
+		place, err := placeJSON(m.Place)
+		if err != nil {
+			return err
+		}
+		set("place", place)
 	}
 
 	t := eventTimes{start: e.start, end: e.end, zone: e.timeZone, allDay: e.allDay}
@@ -577,20 +619,112 @@ func pruneOccurrences(ctx context.Context, tx *sql.Tx, seriesID string, t eventT
 			return err
 		}
 	}
-	for _, o := range ids {
-		keep := false
-		if t.rrule != nil {
-			if at, err := recur.ParseWall(o.Name, t.allDay); err == nil {
-				keep = rule.Occurs(at)
-			}
+	occurs := func(wall string) bool {
+		if t.rrule == nil {
+			return false
 		}
-		if !keep {
+		at, err := recur.ParseWall(wall, t.allDay)
+		return err == nil && rule.Occurs(at)
+	}
+	for _, o := range ids {
+		if !occurs(o.Name) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id = ?`, o.ID); err != nil {
 				return err
 			}
 		}
 	}
+	// Comments and photos of occurrences that no longer exist go too.
+	keys, err := refs(ctx, tx, `SELECT DISTINCT object_id, '' FROM comments WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'
+		UNION SELECT DISTINCT object_id, '' FROM photos WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'`, seriesID)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if _, wall, _ := strings.Cut(k.ID, "/"); !occurs(wall) {
+			if err := deleteFeedbackOf(ctx, tx, k.ID); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+// deleteFeedbackOf removes the comments and photos of one event or occurrence.
+func deleteFeedbackOf(ctx context.Context, tx *sql.Tx, objectID string) error {
+	for _, table := range []string{"comments", "photos"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE object_type = 'event' AND object_id = ?`, objectID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// eventFeedback loads the comments and photos of an event and of all its occurrences.
+func eventFeedback(ctx context.Context, tx *sql.Tx, eventID string) ([]Comment, []Photo, error) {
+	recurrence := func(objectID string) *string {
+		if _, wall, ok := strings.Cut(objectID, "/"); ok {
+			return &wall
+		}
+		return nil
+	}
+	const match = `object_type = 'event' AND (object_id = ?1 OR substr(object_id, 1, length(?1) + 1) = ?1 || '/')`
+	rows, err := tx.QueryContext(ctx, `SELECT id, object_id, author_id, body, created_at, edited_at FROM comments WHERE `+match+` ORDER BY created_at, id`, eventID)
+	if err != nil {
+		return nil, nil, err
+	}
+	comments := []Comment{}
+	for rows.Next() {
+		var (
+			c                 Comment
+			objectID, created string
+			edited            sql.NullString
+		)
+		if err := rows.Scan(&c.ID, &objectID, &c.AuthorID, &c.Text, &created, &edited); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		c.RecurrenceID = recurrence(objectID)
+		if c.CreatedAt, err = parseTime(created); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		if edited.Valid {
+			e, err := parseTime(edited.String)
+			if err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			c.EditedAt = &e
+		}
+		comments = append(comments, c)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+
+	prows, err := tx.QueryContext(ctx, `SELECT id, object_id, uploaded_by, width, height, created_at FROM photos WHERE `+match+` ORDER BY created_at, id`, eventID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer prows.Close()
+	photos := []Photo{}
+	for prows.Next() {
+		var (
+			p                 Photo
+			objectID, created string
+		)
+		if err := prows.Scan(&p.ID, &objectID, &p.UploadedBy, &p.Width, &p.Height, &created); err != nil {
+			return nil, nil, err
+		}
+		p.RecurrenceID = recurrence(objectID)
+		if p.CreatedAt, err = parseTime(created); err != nil {
+			return nil, nil, err
+		}
+		photos = append(photos, p)
+	}
+	return comments, photos, prows.Err()
 }
 
 func (s *Store) deleteEvent(ctx context.Context, tx *sql.Tx, actor, eventID string) error {
@@ -639,6 +773,9 @@ func (s *Store) excludeOccurrence(ctx context.Context, tx *sql.Tx, actor string,
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE recurrence_of = ? AND recurrence_id = ?`, e.id, m.RecurrenceID); err != nil {
+		return err
+	}
+	if err := deleteFeedbackOf(ctx, tx, eventObjectID(e.id, m.RecurrenceID)); err != nil {
 		return err
 	}
 	return touchCalendar(ctx, tx, e.calendarID, v)
@@ -723,7 +860,7 @@ func calendarSnapshot(ctx context.Context, tx *sql.Tx, viewer, calendarID string
 
 	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.version, e.title, e.notes, e.location, e.start_at, e.end_at, e.all_day,
 		e.time_zone, e.rrule, e.exdates, e.recurrence_of, e.recurrence_id, m.custom_audience, COALESCE(e.created_by, ''),
-		COALESCE(m.created_by, ''), e.updated_at`+eventFromSQL+`
+		COALESCE(m.created_by, ''), e.updated_at, e.place`+eventFromSQL+`
 		WHERE e.calendar_id = ?2 AND `+eventVisibleSQL+` ORDER BY e.start_at, e.id`, viewer, calendarID)
 	if err != nil {
 		return Calendar{}, err
@@ -737,9 +874,10 @@ func calendarSnapshot(ctx context.Context, tx *sql.Tx, viewer, calendarID string
 			exdates      string
 			seriesBy     string
 			updated      string
+			place        sql.NullString
 		)
 		if err := rows.Scan(&e.ID, &version, &e.Title, &e.Notes, &e.Location, &e.Start, &e.End, &e.AllDay, &e.TimeZone,
-			&rrule, &exdates, &recOf, &recID, &e.CustomAudience, &e.CreatedBy, &seriesBy, &updated); err != nil {
+			&rrule, &exdates, &recOf, &recID, &e.CustomAudience, &e.CreatedBy, &seriesBy, &updated, &place); err != nil {
 			rows.Close()
 			return Calendar{}, err
 		}
@@ -757,6 +895,13 @@ func calendarSnapshot(ctx context.Context, tx *sql.Tx, viewer, calendarID string
 		if err := json.Unmarshal([]byte(exdates), &e.Exdates); err != nil {
 			rows.Close()
 			return Calendar{}, err
+		}
+		if place.Valid {
+			e.Place = &Place{}
+			if err := json.Unmarshal([]byte(place.String), e.Place); err != nil {
+				rows.Close()
+				return Calendar{}, err
+			}
 		}
 		if e.UpdatedAt, err = parseTime(updated); err != nil {
 			rows.Close()
@@ -781,6 +926,13 @@ func calendarSnapshot(ctx context.Context, tx *sql.Tx, viewer, calendarID string
 		e.Participants = make([]string, 0, len(ids))
 		for _, p := range ids {
 			e.Participants = append(e.Participants, p.ID)
+		}
+		// A changed occurrence's comments and photos travel with its series, under its recurrenceId.
+		e.Comments, e.Photos = []Comment{}, []Photo{}
+		if e.RecurrenceOf == nil {
+			if e.Comments, e.Photos, err = eventFeedback(ctx, tx, e.ID); err != nil {
+				return Calendar{}, err
+			}
 		}
 		e.Audience = []Principal{}
 		if e.CanShare && e.CustomAudience {

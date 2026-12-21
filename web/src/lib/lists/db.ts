@@ -8,17 +8,18 @@ export interface OutboxEntry {
 	mutation: Mutation;
 }
 
-/** A photo taken on this device, waiting to be sent once its item exists on the server. */
-export interface PendingUpload {
+/** Where a photo goes: a list item, or an event (one occurrence of it when recurrenceId is set). */
+export type PhotoTarget = { listId: string; itemId: string } | { eventId: string; recurrenceId: string | null };
+
+/** A photo taken on this device, waiting to be sent once its item or event exists on the server. */
+export type PendingUpload = PhotoTarget & {
 	id: string;
-	listId: string;
-	itemId: string;
 	width: number;
 	height: number;
 	createdAt: string;
 	full: Blob;
 	thumb: Blob;
-}
+};
 
 export interface CachedThumb {
 	id: string;

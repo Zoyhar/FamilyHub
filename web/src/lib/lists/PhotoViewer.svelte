@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { photoUrl } from '#lib/api/client.js';
+	import { photoUrl, type UploadedPhoto as Photo } from '#lib/api/client.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import Icon from '#lib/components/Icon.svelte';
-	import type { Photo } from './apply.js';
 	import { listSync } from './sync.svelte.js';
 
 	let {

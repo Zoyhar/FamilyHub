@@ -51,6 +51,9 @@ docker compose up -d
 | `FAMILYHUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `FAMILYHUB_LOG_FORMAT` | `json` | `json` or `text` |
 | `FAMILYHUB_DEV_USER_EMAIL` | — | Identity used in `dev` mode |
+| `FAMILYHUB_PLACES` | `google` with a key, else `osm` | Address search for events: `google`, `osm` or `off` |
+| `FAMILYHUB_GOOGLE_PLACES_KEY` | — | Server-side Google Places API (New) key; never sent to browsers ([setup](docs/deployment.md#6-address-search-optional)) |
+| `FAMILYHUB_PHOTON_URL` | `https://photon.komoot.io` | OpenStreetMap search server (Photon), e.g. a self-hosted one |
 
 ## Develop
 

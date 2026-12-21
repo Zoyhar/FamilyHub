@@ -21,6 +21,15 @@ type Config struct {
 	LogLevel   slog.Level
 	LogFormat  string
 	Auth       Auth
+	Places     Places
+}
+
+// Places configures the address search for event locations.
+type Places struct {
+	// Provider is "google" (needs GoogleKey), "osm" (OpenStreetMap through Photon) or "off".
+	Provider  string
+	GoogleKey string
+	PhotonURL string
 }
 
 type Auth struct {
@@ -60,7 +69,17 @@ func Load(getenv func(string) string) (Config, error) {
 			Audience:   get("FAMILYHUB_CF_ACCESS_AUD", ""),
 			DevEmail:   strings.ToLower(get("FAMILYHUB_DEV_USER_EMAIL", "")),
 		},
+		Places: Places{
+			GoogleKey: get("FAMILYHUB_GOOGLE_PLACES_KEY", ""),
+			PhotonURL: get("FAMILYHUB_PHOTON_URL", "https://photon.komoot.io"),
+		},
 	}
+	// Google when a key is set, OpenStreetMap otherwise; FAMILYHUB_PLACES overrides.
+	cfg.Places.Provider = "osm"
+	if cfg.Places.GoogleKey != "" {
+		cfg.Places.Provider = "google"
+	}
+	cfg.Places.Provider = get("FAMILYHUB_PLACES", cfg.Places.Provider)
 
 	var errs []error
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("FAMILYHUB_LOG_LEVEL", "info"))); err != nil {
@@ -68,6 +87,16 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LogFormat != "json" && cfg.LogFormat != "text" {
 		errs = append(errs, fmt.Errorf("FAMILYHUB_LOG_FORMAT must be json or text, got %q", cfg.LogFormat))
+	}
+
+	switch cfg.Places.Provider {
+	case "osm", "off":
+	case "google":
+		if cfg.Places.GoogleKey == "" {
+			errs = append(errs, errors.New("FAMILYHUB_PLACES=google needs FAMILYHUB_GOOGLE_PLACES_KEY"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("FAMILYHUB_PLACES must be google, osm or off, got %q", cfg.Places.Provider))
 	}
 
 	switch cfg.Auth.Mode {

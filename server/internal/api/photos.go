@@ -62,7 +62,7 @@ func (s *Server) UploadPhoto(ctx context.Context, req UploadPhotoRequestObject) 
 			} else {
 				thumb = data
 			}
-		case "itemId", "width", "height":
+		case "itemId", "eventId", "recurrenceId", "width", "height":
 			v, err := io.ReadAll(io.LimitReader(part, maxFieldBytes))
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", name, err)
@@ -70,6 +70,10 @@ func (s *Server) UploadPhoto(ctx context.Context, req UploadPhotoRequestObject) 
 			switch name {
 			case "itemId":
 				in.ItemID = string(v)
+			case "eventId":
+				in.EventID = string(v)
+			case "recurrenceId":
+				in.RecurrenceID = string(v)
 			case "width":
 				in.Width, _ = strconv.Atoi(string(v)) // a bad number stays 0, which the store rejects
 			case "height":
@@ -88,7 +92,7 @@ func (s *Server) UploadPhoto(ctx context.Context, req UploadPhotoRequestObject) 
 		return nil, err
 	}
 	if existing != nil {
-		return UploadPhoto200JSONResponse(toPhoto(*existing)), nil
+		return toUploaded(*existing), nil
 	}
 	if err := s.media.Put(in.ID, full, thumb); err != nil {
 		return nil, err
@@ -101,7 +105,11 @@ func (s *Server) UploadPhoto(ctx context.Context, req UploadPhotoRequestObject) 
 		}
 		return nil, err
 	}
-	return UploadPhoto200JSONResponse(toPhoto(p)), nil
+	return toUploaded(p), nil
+}
+
+func toUploaded(p store.Photo) UploadPhoto200JSONResponse {
+	return UploadPhoto200JSONResponse{Id: p.ID, UploadedBy: p.UploadedBy, Width: p.Width, Height: p.Height, CreatedAt: p.CreatedAt}
 }
 
 func invalidUpload(msg string) error {

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/media"
+	"github.com/Zoyhar/FamilyHub/server/internal/places"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 )
 
@@ -33,15 +34,21 @@ func actor(ctx context.Context) (string, error) {
 // Server implements the API. Domain errors are returned as-is and mapped to HTTP statuses
 // by the strict handler's response error handler (see server.New).
 type Server struct {
-	store   *store.Store
-	media   *media.Dir
-	version string
+	store      *store.Store
+	media      *media.Dir
+	places     places.Provider // nil: no address search
+	placeLimit *places.Limiter
+	version    string
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(s *store.Store, m *media.Dir, version string) *Server {
-	return &Server{store: s, media: m, version: version}
+// placesPerMinute is generous for typing (searches wait for a pause) and keeps one client from
+// running through the provider's quota.
+const placesPerMinute = 30
+
+func NewServer(s *store.Store, m *media.Dir, p places.Provider, version string) *Server {
+	return &Server{store: s, media: m, places: p, placeLimit: places.NewLimiter(placesPerMinute), version: version}
 }
 
 func (s *Server) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {

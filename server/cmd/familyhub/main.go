@@ -15,6 +15,7 @@ import (
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
 	"github.com/Zoyhar/FamilyHub/server/internal/config"
 	"github.com/Zoyhar/FamilyHub/server/internal/media"
+	"github.com/Zoyhar/FamilyHub/server/internal/places"
 	"github.com/Zoyhar/FamilyHub/server/internal/server"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 	"github.com/Zoyhar/FamilyHub/server/internal/webui"
@@ -77,6 +78,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			Logger:        logger,
 			Store:         st,
 			Media:         photos,
+			Places:        placesProvider(cfg.Places),
 			Authenticator: authn,
 			WebUI:         webui.Embedded(),
 		}),
@@ -89,7 +91,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", cfg.ListenAddr, "version", version, "auth", cfg.Auth.Mode)
+		logger.Info("listening", "addr", cfg.ListenAddr, "version", version, "auth", cfg.Auth.Mode, "places", cfg.Places.Provider)
 		errc <- srv.ListenAndServe()
 	}()
 
@@ -143,4 +145,14 @@ func newLogger(cfg config.Config) *slog.Logger {
 		return slog.New(slog.NewTextHandler(os.Stdout, opts))
 	}
 	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+}
+
+func placesProvider(c config.Places) places.Provider {
+	switch c.Provider {
+	case "google":
+		return places.NewGoogle(c.GoogleKey)
+	case "osm":
+		return places.NewPhoton(c.PhotonURL, version)
+	}
+	return nil
 }

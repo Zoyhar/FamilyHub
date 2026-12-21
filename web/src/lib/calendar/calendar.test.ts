@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyCalendarMutation, type CalendarData } from './apply';
+import { birthdayEvents } from './birthdays';
+import { changedFields, newValues, valuesOf } from './form';
+import { mapsUrl } from './format';
 import { nextOccurrenceAfter, occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
 import { fromRule, nthWeekday, splitRule, toRule } from './rules';
 import { addMinutes, instant, parseWall, wallIn } from './time';
@@ -28,6 +31,8 @@ function event(over: Partial<CalendarEvent>): CalendarEvent {
 		updatedAt: '',
 		canDelete: true,
 		canShare: true,
+		comments: [],
+		photos: [],
 		...over
 	};
 }
@@ -134,6 +139,16 @@ describe('optimistic calendar changes', () => {
 		expect(d.events.get('e')?.exdates).toEqual(['2027-03-23T18:30']);
 	});
 
+	it('adds, edits and deletes comments of one occurrence, and drops them with it', () => {
+		const d = data();
+		applyCalendarMutation(d, m('addComment', 'k', { eventId: 'e', recurrenceId: '2027-03-23T18:30', text: ' Kimono ' }), 'me');
+		expect(d.events.get('e')!.comments).toMatchObject([{ id: 'k', recurrenceId: '2027-03-23T18:30', text: 'Kimono', authorId: 'me' }]);
+		applyCalendarMutation(d, m('editComment', 'k', { text: 'Kimono!' }), 'me');
+		expect(d.events.get('e')!.comments[0].text).toBe('Kimono!');
+		applyCalendarMutation(d, m('excludeOccurrence', 'e', { recurrenceId: '2027-03-23T18:30' }), 'me');
+		expect(d.events.get('e')!.comments).toEqual([]);
+	});
+
 	it('deletes a calendar with its events', () => {
 		const d = data();
 		applyCalendarMutation(d, m('deleteCalendar', 'c'), 'me');
@@ -144,3 +159,41 @@ describe('optimistic calendar changes', () => {
 		expect(applyCalendarMutation(data(), m('createItem', 'x'), 'me')).toBe(false);
 	});
 });
+
+describe('birthdays', () => {
+	const title = (id: string, age: number) => `${id} ${age}`;
+
+	it('makes one event per year from the birth year, with the age', () => {
+		const events = birthdayEvents([{ personId: 'ana', birthdate: '2019-06-02' }], 2018, 2021, title);
+		expect(events.map((e) => [e.start, e.title])).toEqual([
+			['2019-06-02', 'ana 0'],
+			['2020-06-02', 'ana 1'],
+			['2021-06-02', 'ana 2']
+		]);
+		expect(occurrencesBetween(events, new Date(2020, 5, 1), new Date(2020, 5, 30)).map((o) => o.startWall)).toEqual(['2020-06-02']);
+	});
+
+	it('moves February 29 to the 28th outside leap years', () => {
+		const starts = birthdayEvents([{ personId: 'leo', birthdate: '2000-02-29' }], 2027, 2028, title).map((e) => e.start);
+		expect(starts).toEqual(['2027-02-28', '2028-02-29']);
+	});
+});
+
+describe('places', () => {
+	it('links Google places by id and others by coordinates', () => {
+		expect(mapsUrl({ id: 'google:ChIJ1', address: 'Av. Edison 1, Wavre', lat: 50.7, lng: 4.6 })).toBe(
+			'https://www.google.com/maps/search/?api=1&query=Av.+Edison+1%2C+Wavre&query_place_id=ChIJ1'
+		);
+		expect(mapsUrl({ id: 'osm:W12', address: 'x', lat: 50.7, lng: 4.6 })).toBe('https://www.google.com/maps/search/?api=1&query=50.7%2C4.6');
+	});
+
+	it('sends a changed place, or clears it', () => {
+		const place = { id: 'osm:W12', address: 'Rue 1', lat: 1, lng: 2 };
+		const before = valuesOf(event({ location: 'Hall', place }));
+		expect(changedFields(before, { ...before, notes: 'x' }, false, true)).toEqual({ notes: 'x' });
+		expect(changedFields(before, { ...before, location: 'Home', place: null }, false, true)).toEqual({ location: 'Home', clearPlace: true });
+		const fresh = newValues('c', '2027-01-01', 'me');
+		expect(changedFields(fresh, { ...fresh, place }, false, true)).toEqual({ place });
+	});
+});
+

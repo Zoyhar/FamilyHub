@@ -251,6 +251,27 @@ func (e PersonKind) Valid() bool {
 	}
 }
 
+// Defines values for PlaceSuggestionsProvider.
+const (
+	Google PlaceSuggestionsProvider = "google"
+	None   PlaceSuggestionsProvider = "none"
+	Osm    PlaceSuggestionsProvider = "osm"
+)
+
+// Valid indicates whether the value is a known member of the PlaceSuggestionsProvider enum.
+func (e PlaceSuggestionsProvider) Valid() bool {
+	switch e {
+	case Google:
+		return true
+	case None:
+		return true
+	case Osm:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PrincipalType.
 const (
 	PrincipalTypeGroup     PrincipalType = "group"
@@ -383,6 +404,42 @@ func (e GetPhotoParamsSize) Valid() bool {
 	}
 }
 
+// Defines values for PlaceDetailsParamsLang.
+const (
+	PlaceDetailsParamsLangEn PlaceDetailsParamsLang = "en"
+	PlaceDetailsParamsLangFr PlaceDetailsParamsLang = "fr"
+)
+
+// Valid indicates whether the value is a known member of the PlaceDetailsParamsLang enum.
+func (e PlaceDetailsParamsLang) Valid() bool {
+	switch e {
+	case PlaceDetailsParamsLangEn:
+		return true
+	case PlaceDetailsParamsLangFr:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SuggestPlacesParamsLang.
+const (
+	SuggestPlacesParamsLangEn SuggestPlacesParamsLang = "en"
+	SuggestPlacesParamsLangFr SuggestPlacesParamsLang = "fr"
+)
+
+// Valid indicates whether the value is a known member of the SuggestPlacesParamsLang enum.
+func (e SuggestPlacesParamsLang) Valid() bool {
+	switch e {
+	case SuggestPlacesParamsLangEn:
+		return true
+	case SuggestPlacesParamsLangFr:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accent The app's main colour.
 type Accent string
 
@@ -421,17 +478,24 @@ type CalendarEvent struct {
 	CanDelete  bool     `json:"canDelete"`
 
 	// CanShare May change who sees it or move it to another calendar.
-	CanShare       bool   `json:"canShare"`
-	CreatedBy      string `json:"createdBy"`
-	CustomAudience bool   `json:"customAudience"`
-	End            string `json:"end"`
+	CanShare bool `json:"canShare"`
+
+	// Comments Comments on this event, or on any occurrence of this series (see recurrenceId).
+	Comments       []EventComment `json:"comments"`
+	CreatedBy      string         `json:"createdBy"`
+	CustomAudience bool           `json:"customAudience"`
+	End            string         `json:"end"`
 
 	// Exdates Original starts of removed occurrences.
-	Exdates      []string                  `json:"exdates"`
-	Id           string                    `json:"id"`
-	Location     string                    `json:"location"`
-	Notes        string                    `json:"notes"`
-	Participants []string                  `json:"participants"`
+	Exdates      []string     `json:"exdates"`
+	Id           string       `json:"id"`
+	Location     string       `json:"location"`
+	Notes        string       `json:"notes"`
+	Participants []string     `json:"participants"`
+	Photos       []EventPhoto `json:"photos"`
+
+	// Place A located address; `location` holds the name shown for it.
+	Place        *Place                    `json:"place,omitempty"`
 	RecurrenceId nullable.Nullable[string] `json:"recurrenceId"`
 
 	// RecurrenceOf Set on a changed single occurrence; it replaces the occurrence starting at recurrenceId.
@@ -457,6 +521,28 @@ type Comment struct {
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// EventComment defines model for EventComment.
+type EventComment struct {
+	AuthorId  string                       `json:"authorId"`
+	CreatedAt time.Time                    `json:"createdAt"`
+	EditedAt  nullable.Nullable[time.Time] `json:"editedAt"`
+	Id        string                       `json:"id"`
+
+	// RecurrenceId The occurrence it belongs to; null for a one-off event.
+	RecurrenceId nullable.Nullable[string] `json:"recurrenceId"`
+	Text         string                    `json:"text"`
+}
+
+// EventPhoto defines model for EventPhoto.
+type EventPhoto struct {
+	CreatedAt    time.Time                 `json:"createdAt"`
+	Height       int                       `json:"height"`
+	Id           string                    `json:"id"`
+	RecurrenceId nullable.Nullable[string] `json:"recurrenceId"`
+	UploadedBy   string                    `json:"uploadedBy"`
+	Width        int                       `json:"width"`
 }
 
 // Group defines model for Group.
@@ -648,6 +734,9 @@ type Mutation struct {
 	CalendarId *string `json:"calendarId,omitempty"`
 	Checked    *bool   `json:"checked,omitempty"`
 
+	// ClearPlace updateEvent; removes the event's place.
+	ClearPlace *bool `json:"clearPlace,omitempty"`
+
 	// Color Calendar colour, "#rrggbb".
 	Color *string `json:"color,omitempty"`
 
@@ -660,10 +749,13 @@ type Mutation struct {
 	// End Same format as start; inclusive last day for all-day events.
 	End *string `json:"end,omitempty"`
 
+	// EventId addComment on an event; with recurrenceId for one occurrence of a repeating event.
+	EventId *string `json:"eventId,omitempty"`
+
 	// Id Client-generated UUID; makes replays idempotent.
 	Id string `json:"id"`
 
-	// ItemId addComment only.
+	// ItemId addComment on a list item.
 	ItemId *string   `json:"itemId,omitempty"`
 	Kind   *ListKind `json:"kind,omitempty"`
 
@@ -675,13 +767,17 @@ type Mutation struct {
 	// Participants The people an event is for (user ids, child profiles included).
 	Participants *[]string `json:"participants,omitempty"`
 
+	// Place A located address; `location` holds the name shown for it.
+	Place *Place `json:"place,omitempty"`
+
 	// Position Fractional index; items sort by position, then id.
 	Position *string `json:"position,omitempty"`
 
 	// RecipientId createList of a gift list; defaults to the author.
 	RecipientId *string `json:"recipientId,omitempty"`
 
-	// RecurrenceId The original start of the occurrence (same format as start), for createEvent with recurrenceOf and excludeOccurrence.
+	// RecurrenceId The original start of the occurrence (same format as start), for createEvent with recurrenceOf,
+	// excludeOccurrence, and addComment on an occurrence.
 	RecurrenceId *string `json:"recurrenceId,omitempty"`
 
 	// RecurrenceOf createEvent of a changed single occurrence; the series it belongs to.
@@ -773,18 +869,53 @@ type Photo struct {
 	Width      int       `json:"width"`
 }
 
-// PhotoUpload Both images are JPEG, resized and stripped of metadata by the client.
+// PhotoUpload Both images are JPEG, resized and stripped of metadata by the client. Set itemId for a list item,
+// or eventId (plus recurrenceId for one occurrence of a repeating event).
 type PhotoUpload struct {
-	Height int    `json:"height"`
-	ItemId string `json:"itemId"`
+	EventId *string `json:"eventId,omitempty"`
+	Height  int     `json:"height"`
+	ItemId  *string `json:"itemId,omitempty"`
 
 	// Photo At most 2048 px on the long side, 4 MB.
-	Photo openapi_types.File `json:"photo"`
+	Photo        openapi_types.File `json:"photo"`
+	RecurrenceId *string            `json:"recurrenceId,omitempty"`
 
 	// Thumb At most 480 px on the long side, 300 KB.
 	Thumb openapi_types.File `json:"thumb"`
 	Width int                `json:"width"`
 }
+
+// Place A located address; `location` holds the name shown for it.
+type Place struct {
+	Address string `json:"address"`
+
+	// Id Provider-prefixed id, "google:…" or "osm:…".
+	Id  string  `json:"id"`
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
+}
+
+// PlaceSuggestion defines model for PlaceSuggestion.
+type PlaceSuggestion struct {
+	Id string `json:"id"`
+
+	// Label The place's name, kept as the event's location.
+	Label string `json:"label"`
+
+	// Place A located address; `location` holds the name shown for it.
+	Place     *Place `json:"place,omitempty"`
+	Secondary string `json:"secondary"`
+}
+
+// PlaceSuggestions defines model for PlaceSuggestions.
+type PlaceSuggestions struct {
+	// Provider Shown as attribution under the results.
+	Provider    PlaceSuggestionsProvider `json:"provider"`
+	Suggestions []PlaceSuggestion        `json:"suggestions"`
+}
+
+// PlaceSuggestionsProvider Shown as attribution under the results.
+type PlaceSuggestionsProvider string
 
 // Principal defines model for Principal.
 type Principal struct {
@@ -860,6 +991,15 @@ type SyncResponse struct {
 // Theme Light or dark appearance; system follows the device.
 type Theme string
 
+// UploadedPhoto defines model for UploadedPhoto.
+type UploadedPhoto struct {
+	CreatedAt  time.Time `json:"createdAt"`
+	Height     int       `json:"height"`
+	Id         string    `json:"id"`
+	UploadedBy string    `json:"uploadedBy"`
+	Width      int       `json:"width"`
+}
+
 // UserRef defines model for UserRef.
 type UserRef struct {
 	UserId string `json:"userId"`
@@ -895,8 +1035,14 @@ type Forbidden = Error
 // NotFound defines model for NotFound.
 type NotFound = Error
 
+// TooManyRequests defines model for TooManyRequests.
+type TooManyRequests = Error
+
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// Unavailable defines model for Unavailable.
+type Unavailable = Error
 
 // GetPhotoParams defines parameters for GetPhoto.
 type GetPhotoParams struct {
@@ -905,6 +1051,28 @@ type GetPhotoParams struct {
 
 // GetPhotoParamsSize defines parameters for GetPhoto.
 type GetPhotoParamsSize string
+
+// PlaceDetailsParams defines parameters for PlaceDetails.
+type PlaceDetailsParams struct {
+	Id      string                  `form:"id" json:"id"`
+	Session *string                 `form:"session,omitempty" json:"session,omitempty"`
+	Lang    *PlaceDetailsParamsLang `form:"lang,omitempty" json:"lang,omitempty"`
+}
+
+// PlaceDetailsParamsLang defines parameters for PlaceDetails.
+type PlaceDetailsParamsLang string
+
+// SuggestPlacesParams defines parameters for SuggestPlaces.
+type SuggestPlacesParams struct {
+	Q string `form:"q" json:"q"`
+
+	// Session One id per search (a UUID); Google bills per session.
+	Session *string                  `form:"session,omitempty" json:"session,omitempty"`
+	Lang    *SuggestPlacesParamsLang `form:"lang,omitempty" json:"lang,omitempty"`
+}
+
+// SuggestPlacesParamsLang defines parameters for SuggestPlaces.
+type SuggestPlacesParamsLang string
 
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = GroupInput
@@ -1040,6 +1208,12 @@ type ServerInterface interface {
 	// UploadPhoto Add a photo to a list item. The id is client-generated; sending it again is a no-op.
 	// (PUT /photos/{photoId})
 	UploadPhoto(w http.ResponseWriter, r *http.Request, photoId PhotoId)
+	// PlaceDetails Address and position of a suggestion that came without them.
+	// (GET /places/details)
+	PlaceDetails(w http.ResponseWriter, r *http.Request, params PlaceDetailsParams)
+	// SuggestPlaces Addresses matching what the user typed, for an event's place.
+	// (GET /places/suggestions)
+	SuggestPlaces(w http.ResponseWriter, r *http.Request, params SuggestPlacesParams)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(w http.ResponseWriter, r *http.Request)
@@ -1769,6 +1943,124 @@ func (siw *ServerInterfaceWrapper) UploadPhoto(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// PlaceDetails operation middleware
+func (siw *ServerInterfaceWrapper) PlaceDetails(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PlaceDetailsParams
+
+	// ------------- Required query parameter "id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "id", r.URL.Query(), &params.Id, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "session" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "session", r.URL.Query(), &params.Session, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "session"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "lang" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lang", r.URL.Query(), &params.Lang, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lang"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lang", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PlaceDetails(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuggestPlaces operation middleware
+func (siw *ServerInterfaceWrapper) SuggestPlaces(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuggestPlacesParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "session" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "session", r.URL.Query(), &params.Session, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "session"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "lang" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lang", r.URL.Query(), &params.Lang, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lang"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lang", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuggestPlaces(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Sync operation middleware
 func (siw *ServerInterfaceWrapper) Sync(w http.ResponseWriter, r *http.Request) {
 
@@ -1932,6 +2224,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/people/{personId}/relation", wrapper.SetRelation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{personId}/guardians", wrapper.AddGuardian)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sync", wrapper.Sync)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/places/suggestions", wrapper.SuggestPlaces)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/places/details", wrapper.PlaceDetails)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/photos/{photoId}", wrapper.GetPhoto)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/photos/{photoId}", wrapper.UploadPhoto)
 
@@ -1946,7 +2240,11 @@ type ForbiddenJSONResponse Error
 
 type NotFoundJSONResponse Error
 
+type TooManyRequestsJSONResponse Error
+
 type UnauthorizedJSONResponse Error
+
+type UnavailableJSONResponse Error
 
 type ListGroupsRequestObject struct {
 }
@@ -3300,7 +3598,7 @@ type UploadPhotoResponseObject interface {
 	VisitUploadPhotoResponse(w http.ResponseWriter) error
 }
 
-type UploadPhoto200JSONResponse Photo
+type UploadPhoto200JSONResponse UploadedPhoto
 
 func (response UploadPhoto200JSONResponse) VisitUploadPhotoResponse(w http.ResponseWriter) error {
 
@@ -3352,6 +3650,120 @@ func (response UploadPhoto409JSONResponse) VisitUploadPhotoResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlaceDetailsRequestObject struct {
+	Params PlaceDetailsParams
+}
+
+type PlaceDetailsResponseObject interface {
+	VisitPlaceDetailsResponse(w http.ResponseWriter) error
+}
+
+type PlaceDetails200JSONResponse Place
+
+func (response PlaceDetails200JSONResponse) VisitPlaceDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlaceDetails404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PlaceDetails404JSONResponse) VisitPlaceDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlaceDetails429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response PlaceDetails429JSONResponse) VisitPlaceDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlaceDetails503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response PlaceDetails503JSONResponse) VisitPlaceDetailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuggestPlacesRequestObject struct {
+	Params SuggestPlacesParams
+}
+
+type SuggestPlacesResponseObject interface {
+	VisitSuggestPlacesResponse(w http.ResponseWriter) error
+}
+
+type SuggestPlaces200JSONResponse PlaceSuggestions
+
+func (response SuggestPlaces200JSONResponse) VisitSuggestPlacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuggestPlaces429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SuggestPlaces429JSONResponse) VisitSuggestPlacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuggestPlaces503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response SuggestPlaces503JSONResponse) VisitSuggestPlacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3484,6 +3896,12 @@ type StrictServerInterface interface {
 	// UploadPhoto Add a photo to a list item. The id is client-generated; sending it again is a no-op.
 	// (PUT /photos/{photoId})
 	UploadPhoto(ctx context.Context, request UploadPhotoRequestObject) (UploadPhotoResponseObject, error)
+	// PlaceDetails Address and position of a suggestion that came without them.
+	// (GET /places/details)
+	PlaceDetails(ctx context.Context, request PlaceDetailsRequestObject) (PlaceDetailsResponseObject, error)
+	// SuggestPlaces Addresses matching what the user typed, for an event's place.
+	// (GET /places/suggestions)
+	SuggestPlaces(ctx context.Context, request SuggestPlacesRequestObject) (SuggestPlacesResponseObject, error)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(ctx context.Context, request SyncRequestObject) (SyncResponseObject, error)
@@ -4381,6 +4799,58 @@ func (sh *strictHandler) UploadPhoto(w http.ResponseWriter, r *http.Request, pho
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UploadPhotoResponseObject); ok {
 		if err := validResponse.VisitUploadPhotoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PlaceDetails operation middleware
+func (sh *strictHandler) PlaceDetails(w http.ResponseWriter, r *http.Request, params PlaceDetailsParams) {
+	var request PlaceDetailsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PlaceDetails(ctx, request.(PlaceDetailsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PlaceDetails")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PlaceDetailsResponseObject); ok {
+		if err := validResponse.VisitPlaceDetailsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuggestPlaces operation middleware
+func (sh *strictHandler) SuggestPlaces(w http.ResponseWriter, r *http.Request, params SuggestPlacesParams) {
+	var request SuggestPlacesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SuggestPlaces(ctx, request.(SuggestPlacesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuggestPlaces")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuggestPlacesResponseObject); ok {
+		if err := validResponse.VisitSuggestPlacesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

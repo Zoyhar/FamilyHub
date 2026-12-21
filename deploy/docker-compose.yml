@@ -10,6 +10,7 @@ services:
       FAMILYHUB_CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:?set CF_ACCESS_TEAM_DOMAIN in .env}
       FAMILYHUB_CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD in .env}
       FAMILYHUB_LOG_LEVEL: ${FAMILYHUB_LOG_LEVEL:-info}
+      FAMILYHUB_GOOGLE_PLACES_KEY: ${GOOGLE_PLACES_KEY:-}
       TZ: ${TZ:-Europe/Brussels}
     volumes:
       - ./data:/data

@@ -1,14 +1,22 @@
 <script lang="ts">
 	import { people } from '#lib/people.svelte.js';
+	import { session } from '#lib/session.svelte.js';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import type { Occurrence } from './occurrences.js';
+	import { birthdayPerson } from './birthdays.js';
 	import { timeRange } from './format.js';
 
 	let { o, color }: { o: Occurrence; color: string } = $props();
 
+	const birthday = $derived(birthdayPerson(o.event));
+
 	// A changed occurrence is a real event; other occurrences of a series open the series at that date.
 	const href = $derived(
-		`/calendar/event/${o.event.id}` + (o.recurrenceId && !o.event.recurrenceOf ? `?at=${encodeURIComponent(o.recurrenceId)}` : '')
+		birthday
+			? birthday === session.me?.id
+				? '/settings'
+				: `/members/people/${birthday}`
+			: `/calendar/event/${o.event.id}` + (o.recurrenceId && !o.event.recurrenceOf ? `?at=${encodeURIComponent(o.recurrenceId)}` : '')
 	);
 </script>
 
