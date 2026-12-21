@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: MIT
 servers:
@@ -527,6 +527,55 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /photos/{photoId}:
+    parameters:
+      - $ref: "#/components/parameters/PhotoId"
+    put:
+      operationId: uploadPhoto
+      summary: Add a photo to a list item. The id is client-generated; sending it again is a no-op.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/PhotoUpload"
+      responses:
+        "200":
+          description: The stored photo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Photo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: getPhoto
+      parameters:
+        - name: size
+          in: query
+          schema:
+            type: string
+            enum: [full, thumb]
+            default: full
+      responses:
+        "200":
+          description: The JPEG image. Photos never change, so it may be cached privately.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     cfAccess:
@@ -556,6 +605,12 @@ components:
         type: string
     PersonId:
       name: personId
+      in: path
+      required: true
+      schema:
+        type: string
+    PhotoId:
+      name: photoId
       in: path
       required: true
       schema:
@@ -949,13 +1004,18 @@ components:
           description: Client-generated UUID; makes replays idempotent.
         type:
           type: string
-          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem]
+          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem, addComment, editComment, deleteComment, deletePhoto]
         targetId:
           type: string
-          description: The list (createList, updateList, deleteList) or item (all others) id; client-generated on create.
+          description: |
+            The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
+            photo (deletePhoto) or item (all others) id; client-generated on create.
         listId:
           type: string
           description: createItem only.
+        itemId:
+          type: string
+          description: addComment only.
         kind:
           $ref: "#/components/schemas/ListKind"
         title:
@@ -1081,6 +1141,74 @@ components:
           description: Always empty for the recipient of a gift list.
           items:
             $ref: "#/components/schemas/Reservation"
+        comments:
+          type: array
+          description: On a gift list, the recipient only gets their own.
+          items:
+            $ref: "#/components/schemas/Comment"
+        photos:
+          type: array
+          description: On a gift list, the recipient only gets their own.
+          items:
+            $ref: "#/components/schemas/Photo"
+
+    Comment:
+      type: object
+      required: [id, itemId, authorId, text, createdAt, editedAt]
+      properties:
+        id:
+          type: string
+        itemId:
+          type: string
+        authorId:
+          type: string
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        editedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    Photo:
+      type: object
+      required: [id, itemId, uploadedBy, width, height, createdAt]
+      properties:
+        id:
+          type: string
+        itemId:
+          type: string
+        uploadedBy:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    PhotoUpload:
+      type: object
+      description: Both images are JPEG, resized and stripped of metadata by the client.
+      required: [itemId, width, height, photo, thumb]
+      properties:
+        itemId:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        photo:
+          type: string
+          format: binary
+          description: At most 2048 px on the long side, 4 MB.
+        thumb:
+          type: string
+          format: binary
+          description: At most 480 px on the long side, 300 KB.
 
     SyncResponse:
       type: object
