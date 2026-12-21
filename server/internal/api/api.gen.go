@@ -891,8 +891,8 @@ type Place struct {
 
 	// Id Provider-prefixed id, "google:…" or "osm:…".
 	Id  string  `json:"id"`
-	Lat float32 `json:"lat"`
-	Lng float32 `json:"lng"`
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
 }
 
 // PlaceSuggestion defines model for PlaceSuggestion.
