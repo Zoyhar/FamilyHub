@@ -47,6 +47,7 @@ async function openList(page: Page, title: string) {
 		await expect(link).toBeVisible({ timeout: 2_000 });
 	}).toPass();
 	await link.click();
+	await expect(page.getByRole('heading', { name: title })).toBeVisible();
 }
 
 function items(page: Page) {
