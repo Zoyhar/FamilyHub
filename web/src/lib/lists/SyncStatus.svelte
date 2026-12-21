@@ -5,6 +5,8 @@
 
 {#if listSync.status === 'offline'}
 	<p class="status" role="status">{t('lists.sync.offline')}</p>
+{:else if listSync.status === 'error'}
+	<p class="status warn" role="alert">{t('lists.sync.error')}</p>
 {:else if listSync.pending > 0}
 	<p class="status" role="status">{tp('lists.sync.pending', listSync.pending)}</p>
 {/if}

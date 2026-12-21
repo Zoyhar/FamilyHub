@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyCalendarMutation, type CalendarData } from './apply';
 import { birthdayEvents } from './birthdays';
-import { changedFields, newValues, valuesOf } from './form';
-import { mapsUrl } from './format';
-import { nextOccurrenceAfter, occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
+import { allFields, changedFields, isValid, newValues, shiftEnd, valuesOf } from './form';
+import { describeRule, mapsUrl } from './format';
+import { nextOccurrenceAfter, occurrenceAt, occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
 import { fromRule, nthWeekday, splitRule, toRule } from './rules';
 import { addMinutes, instant, parseWall, wallIn } from './time';
 
@@ -197,3 +197,58 @@ describe('places', () => {
 	});
 });
 
+describe('values nobody planned for', () => {
+	const from = new Date(2027, 2, 1);
+	const to = new Date(2027, 3, 1);
+
+	it('skips an event it cannot read, and shows the others', () => {
+		const events = [event({ id: 'bad', start: 'soon' }), event({ id: 'worse', end: '', rrule: 'FREQ=DAILY' }), event({ id: 'good' })];
+		expect(occurrencesBetween(events, from, to).map((o) => o.event.id)).toEqual(['good']);
+		expect(nextOccurrenceAfter(events, from)).toEqual(occurrenceAt(event({}), null).start);
+	});
+
+	it('shows events in a time zone the phone does not know', () => {
+		expect(occurrencesBetween([event({ timeZone: 'Mars/Olympus' })], from, to)).toHaveLength(1);
+	});
+
+	it('always finds an occurrence to open', () => {
+		const mondays = event({ rrule: 'FREQ=WEEKLY;BYDAY=MO' }); // starts on a Tuesday
+		expect(occurrenceAt(mondays, null)).toMatchObject({ startWall: '2027-03-22T18:30', recurrenceId: '2027-03-22T18:30' });
+		expect(occurrenceAt(mondays, '2027-03-29T18:30').startWall).toBe('2027-03-29T18:30');
+		expect(occurrenceAt(mondays, 'never').startWall).toBe('2027-03-22T18:30');
+		expect(occurrenceAt(event({ rrule: 'FREQ=WEEKLY', exdates: ['2027-03-16T18:30'] }), null).startWall).toBe('2027-03-23T18:30');
+		expect(occurrenceAt(event({ rrule: 'FREQ=DAILY;COUNT=1', exdates: ['2027-03-16T18:30'] }), null).startWall).toBe('2027-03-16T18:30');
+		expect(occurrenceAt(event({}), '2030-01-01T10:00')).toMatchObject({ startWall: '2027-03-16T18:30', recurrenceId: null });
+	});
+
+	it('survives every combination of cleared inputs, and never calls a broken one valid', () => {
+		const repeats = [
+			{ freq: 'weekly', ends: 'never' },
+			{ freq: 'weekly', ends: 'until', until: '' },
+			{ freq: 'monthly', monthly: 'weekday', ends: 'until', until: '2027-12-31' },
+			{ freq: 'daily', ends: 'count', count: NaN, interval: NaN },
+			{ freq: 'yearly', ends: 'count', count: null, interval: undefined }
+		] as unknown as Partial<ReturnType<typeof newValues>['repeat']>[];
+		for (const startDate of ['', '2027-03-16'])
+			for (const startTime of ['', '18:30'])
+				for (const endDate of ['', '2027-03-16'])
+					for (const endTime of ['', '19:30'])
+						for (const allDay of [false, true])
+							for (const repeat of repeats) {
+								const base = newValues('c', '2027-03-16', 'me');
+								const v = { ...base, title: 'x', startDate, startTime, endDate, endTime, allDay, repeat: { ...base.repeat, ...repeat } };
+								shiftEnd(base, structuredClone(v));
+								if (!isValid(v)) continue;
+								changedFields(base, v, true, true);
+								const f = allFields(v, zone);
+								const e = event({ start: f.start, end: f.end, allDay, rrule: f.rrule });
+								expect(occurrencesBetween([e], from, to).length, JSON.stringify(f)).toBeGreaterThan(0);
+								expect(describeRule(f.rrule!, f.start!)).not.toContain('NaN');
+							}
+	});
+
+	it.each(['', 'UNTIL=T235959Z', 'FREQ=WEEKLY;UNTIL=T235959Z', 'FREQ=WEEKLY;BYDAY=XX', 'FREQ=MONTHLY;BYDAY=5FR', 'nonsense'])(
+		'describes the rule %j without failing',
+		(rule) => expect(typeof describeRule(rule, '2027-03-16T18:30')).toBe('string')
+	);
+});

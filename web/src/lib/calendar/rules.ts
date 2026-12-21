@@ -1,4 +1,4 @@
-import { addMinutes, parseWall, toFloating, weekday } from './time';
+import { addMinutes, isWall, parseWall, toFloating, weekday } from './time';
 import { RRule } from 'rrule';
 
 export type Freq = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -64,8 +64,8 @@ export function toRule(r: Repeat, start: string): string | null {
 		p.set('BYDAY', (days.length ? days : [weekday(start)]).map((d) => DAYS[d]).join(','));
 	}
 	if (r.freq === 'monthly' && r.monthly === 'weekday') p.set('BYDAY', `${nthWeekday(start)}${DAYS[weekday(start)]}`);
-	if (r.ends === 'until') p.set('UNTIL', untilOf(r.until));
-	if (r.ends === 'count') p.set('COUNT', String(Math.max(1, Math.floor(r.count))));
+	if (r.ends === 'until' && r.until) p.set('UNTIL', untilOf(r.until));
+	if (r.ends === 'count') p.set('COUNT', String(Math.max(1, Math.floor(r.count) || 1)));
 	return join(p);
 }
 
@@ -75,7 +75,8 @@ export function fromRule(rule: string | null, start: string): Repeat {
 	const p = parts(rule);
 	const freq = Object.entries(FREQS).find(([, v]) => v === p.get('FREQ'))?.[0] as Repeat['freq'] | undefined;
 	const known = new Set(['FREQ', 'INTERVAL', 'BYDAY', 'UNTIL', 'COUNT', 'WKST']);
-	if (!freq || [...p.keys()].some((k) => !known.has(k))) return { ...r, custom: rule };
+	const until = p.has('UNTIL') ? untilToDate(p.get('UNTIL')!) : null;
+	if (!freq || [...p.keys()].some((k) => !known.has(k)) || (until !== null && !isWall(until))) return { ...r, custom: rule };
 	r.freq = freq;
 	r.interval = Number(p.get('INTERVAL') ?? 1) || 1;
 	const byday = p.get('BYDAY');
@@ -90,9 +91,9 @@ export function fromRule(rule: string | null, start: string): Repeat {
 			return { ...r, custom: rule };
 		}
 	}
-	if (p.has('UNTIL')) {
+	if (until) {
 		r.ends = 'until';
-		r.until = untilToDate(p.get('UNTIL')!);
+		r.until = until;
 	} else if (p.has('COUNT')) {
 		r.ends = 'count';
 		r.count = Number(p.get('COUNT')) || 1;

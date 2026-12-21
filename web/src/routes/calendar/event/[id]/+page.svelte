@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { dayHeading, describeRule, mapsUrl, timeRange } from '#lib/calendar/format.js';
-	import { occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
+	import { occurrenceAt } from '#lib/calendar/occurrences.js';
 	import { splitRule } from '#lib/calendar/rules.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
@@ -24,16 +24,8 @@
 	const calendar = $derived(event ? listSync.calendar.calendars.get(event.calendarId) : undefined);
 
 	/** The occurrence shown: the one at `at` for a series, or the event itself. */
-	const occurrence = $derived.by((): Occurrence | undefined => {
-		if (!event) return undefined;
-		const wall = event.recurrenceOf ? event.start : (at ?? event.start);
-		const startOf = (w: string) => new Date(w.length === 10 ? `${w}T00:00` : w);
-		const from = new Date(startOf(wall).getTime() - 2 * 86_400_000);
-		const to = new Date(startOf(wall).getTime() + 2 * 86_400_000);
-		const occs = occurrencesBetween([event], from, to);
-		return occs.find((o) => o.startWall === wall) ?? occs[0];
-	});
-	const recurrenceId = $derived(event?.recurrenceOf ? event.recurrenceId : repeating ? (at ?? event?.start ?? null) : null);
+	const occurrence = $derived(event && occurrenceAt(event, at));
+	const recurrenceId = $derived(occurrence?.recurrenceId ?? null);
 
 	// Comments and photos of a repeating event belong to one occurrence and travel with the series.
 	const feedbackOf = $derived(repeating ? series : event);

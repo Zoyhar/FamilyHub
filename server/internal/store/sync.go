@@ -6,6 +6,9 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -225,8 +228,17 @@ func rejectionCode(err error) string {
 		return conflictErr.Code
 	case errors.As(err, &invalidErr):
 		return "invalid_request"
+	case isConstraint(err):
+		// A check above missed something, and would miss it at every retry: failing the whole sync
+		// would block this device for good.
+		return "invalid_request"
 	}
 	return ""
+}
+
+func isConstraint(err error) bool {
+	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_CONSTRAINT
 }
 
 func (s *Store) applyMutation(ctx context.Context, tx *sql.Tx, actor string, m Mutation) error {

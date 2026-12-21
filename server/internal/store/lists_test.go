@@ -327,3 +327,16 @@ func TestTodoFields(t *testing.T) {
 		t.Fatalf("null should clear, checked should apply: %+v", it)
 	}
 }
+
+// A constraint the checks missed must reject its change, not fail the whole sync at every retry.
+func TestConstraintFailuresAreRejections(t *testing.T) {
+	f := newFamily(t)
+	_, err := f.s.db.ExecContext(context.Background(),
+		`INSERT INTO gift_reservations (item_id, reserved_by) VALUES ('nothing', 'nobody')`)
+	if code := rejectionCode(err); err == nil || code != "invalid_request" {
+		t.Fatalf("code %q for %v", code, err)
+	}
+	if code := rejectionCode(context.Canceled); code != "" {
+		t.Fatalf("a cancelled request is no rejection: %q", code)
+	}
+}

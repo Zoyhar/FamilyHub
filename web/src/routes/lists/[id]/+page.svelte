@@ -4,6 +4,7 @@
 	import type { Principal } from '#lib/api/client.js';
 	import { i18n, t, tp } from '#lib/i18n/index.svelte.js';
 	import type { ListItem } from '#lib/lists/apply.js';
+	import { today as localToday } from '#lib/calendar/time.js';
 	import { compareItems, positionBetween } from '#lib/lists/positions.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
@@ -27,7 +28,7 @@
 	const commentCounts = $derived(countBy(list?.comments ?? []));
 	const photoCounts = $derived(countBy(list?.photos ?? []));
 	const assignable = $derived(people.list.filter((p) => p.id !== me));
-	const today = new Date().toISOString().slice(0, 10);
+	const today = localToday();
 
 	$effect(() => {
 		people.load();
@@ -124,7 +125,7 @@
 
 	function dragEnd() {
 		if (!drag) return;
-		const item = open[drag.from];
+		const item = open.find((i) => i.id === drag!.id); // a sync may have reordered the list meanwhile
 		if (item && drag.to !== drag.from) moveTo(item, drag.to);
 		drag = null;
 	}

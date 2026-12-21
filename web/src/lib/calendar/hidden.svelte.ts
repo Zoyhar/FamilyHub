@@ -4,7 +4,8 @@ const KEY = 'familyhub.hiddenCalendars';
 
 function load(): string[] {
 	try {
-		return JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[];
+		const ids: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+		return Array.isArray(ids) ? ids : [];
 	} catch {
 		return [];
 	}

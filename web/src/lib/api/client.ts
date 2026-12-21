@@ -25,7 +25,9 @@ export type PlaceSuggestion = Schemas['PlaceSuggestion'];
 export type PlaceSuggestions = Schemas['PlaceSuggestions'];
 
 const BASE = '/api/v1';
-const CACHE_PREFIX = 'familyhub.cache:';
+const CACHE_FAMILY = 'familyhub.cache';
+/** Number it (`${CACHE_FAMILY}2:`) when the shape of a cached answer changes; stored.test.ts tells when. */
+const CACHE_PREFIX = `${CACHE_FAMILY}:`;
 
 /** Cloudflare Access session expired: the edge answered with a redirect to its login page. */
 export class AuthExpiredError extends Error {
@@ -81,6 +83,8 @@ async function send(method: string, path: string, body?: BodyInit, headers: Reco
 	}
 	if (!response.ok) {
 		const errorBody = (await response.json().catch(() => null)) as ApiErrorBody | null;
+		// Not our server's answer: Cloudflare reports that the tunnel or the NAS is down.
+		if (response.status >= 500 && !errorBody?.code) throw new OfflineError();
 		throw new ApiError(response.status, errorBody);
 	}
 	return response;
@@ -128,7 +132,7 @@ async function cachedGet<T>(path: string): Promise<T> {
 export function clearCache(): void {
 	try {
 		for (const key of Object.keys(localStorage)) {
-			if (key.startsWith(CACHE_PREFIX)) localStorage.removeItem(key);
+			if (key.startsWith(CACHE_FAMILY)) localStorage.removeItem(key);
 		}
 	} catch {
 		// Nothing cached.

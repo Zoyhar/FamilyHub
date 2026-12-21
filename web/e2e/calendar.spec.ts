@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { alice, as, bob, setUpFamily } from './family';
+import { alice, as, bob, goOffline, setUpFamily } from './family';
 
 setUpFamily();
 
@@ -49,7 +49,7 @@ test('an event edited offline and online keeps both changes', async ({ browser }
 	await createEvent(a, calendar, `Swim ${stamp}`, day);
 
 	await (await openDay(b, day, `Swim ${stamp}`)).click();
-	await b.context().setOffline(true);
+	await goOffline(b);
 	await b.getByRole('button', { name: 'Edit' }).click();
 	await b.getByLabel('Title').fill(`Swim lesson ${stamp}`);
 	await b.getByRole('button', { name: 'Save' }).click();

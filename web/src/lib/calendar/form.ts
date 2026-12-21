@@ -2,7 +2,7 @@ import type { Place, Principal } from '../api/client';
 import type { Mutation } from '../lists/apply';
 import type { CalendarEvent } from './occurrences';
 import { defaultRepeat, fromRule, toRule, type Repeat } from './rules';
-import { addMinutes, minutesBetween } from './time';
+import { addMinutes, isWall, minutesBetween } from './time';
 
 /** What the event form edits; times split into date and time inputs. */
 export interface EventValues {
@@ -70,6 +70,7 @@ export function wallsOf(v: EventValues): { start: string; end: string } {
 /** Moving the start keeps the event's length. */
 export function shiftEnd(before: EventValues, after: EventValues): void {
 	const old = wallsOf(before);
+	if (![old.start, old.end, wallsOf(after).start].every(isWall)) return;
 	const length = minutesBetween(old.start, old.end);
 	const start = wallsOf(after).start;
 	const end = addMinutes(start, length);
@@ -77,9 +78,16 @@ export function shiftEnd(before: EventValues, after: EventValues): void {
 	if (!after.allDay) after.endTime = end.slice(11) || after.endTime;
 }
 
+export function endsBeforeStart(v: EventValues): boolean {
+	const { start, end } = wallsOf(v);
+	return isWall(start) && isWall(end) && end < start;
+}
+
+/** Whether the server would accept these values; a cleared date input is an empty string. */
 export function isValid(v: EventValues): boolean {
 	const { start, end } = wallsOf(v);
-	return v.title.trim() !== '' && end >= start;
+	const until = !!v.repeat.custom || v.repeat.freq === 'none' || v.repeat.ends !== 'until' || isWall(v.repeat.until);
+	return v.title.trim() !== '' && isWall(start) && isWall(end) && end >= start && until;
 }
 
 type Fields = Omit<Mutation, 'id' | 'type' | 'targetId'>;

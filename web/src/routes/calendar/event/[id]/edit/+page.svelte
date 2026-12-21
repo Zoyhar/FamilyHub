@@ -5,7 +5,8 @@
 	import EventForm from '#lib/calendar/EventForm.svelte';
 	import { allFields, changedFields, valuesOf, type EventValues } from '#lib/calendar/form.js';
 	import { splitRule } from '#lib/calendar/rules.js';
-	import { addMinutes, minutesBetween } from '#lib/calendar/time.js';
+	import { occurrenceAt } from '#lib/calendar/occurrences.js';
+	import { addMinutes, isWall, minutesBetween } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 
@@ -16,7 +17,8 @@
 	const id = page.params.id ?? '';
 	const scopeParam = page.url.searchParams.get('scope');
 	const scope = scopeParam === 'this' || scopeParam === 'following' || scopeParam === 'all' ? scopeParam : null;
-	const atParam = page.url.searchParams.get('at');
+	const at0 = page.url.searchParams.get('at');
+	const atParam = isWall(at0) ? at0 : null;
 
 	let initial = $state<EventValues | null>(null);
 	let values = $state<EventValues | null>(null);
@@ -29,7 +31,7 @@
 		if (!event) return;
 		const series = event.recurrenceOf ? listSync.calendar.events.get(event.recurrenceOf) : event;
 		if (!series) return;
-		const at = event.recurrenceOf ? event.recurrenceId : atParam;
+		const at = event.recurrenceOf ? event.recurrenceId : occurrenceAt(series, atParam).recurrenceId;
 		const occurrenceEnd = (wall: string) => addMinutes(wall, minutesBetween(series.start, series.end));
 		let v: EventValues;
 		if (!scope || !series.rrule) {
