@@ -634,9 +634,9 @@ export interface components {
             /** @description Always empty for the recipient of a gift list. */
             reservations: components["schemas"]["Reservation"][];
             /** @description On a gift list, the recipient only gets their own. */
-            comments?: components["schemas"]["Comment"][];
+            comments: components["schemas"]["Comment"][];
             /** @description On a gift list, the recipient only gets their own. */
-            photos?: components["schemas"]["Photo"][];
+            photos: components["schemas"]["Photo"][];
         };
         Comment: {
             id: string;

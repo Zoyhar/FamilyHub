@@ -1,6 +1,8 @@
 package api
 
 import (
+	"time"
+
 	"github.com/oapi-codegen/nullable"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
@@ -164,6 +166,7 @@ func fromMutation(m Mutation) store.Mutation {
 		Type:        string(m.Type),
 		TargetID:    m.TargetId,
 		ListID:      optional(m.ListId),
+		ItemID:      optional(m.ItemId),
 		RecipientID: optional(m.RecipientId),
 		Title:       m.Title,
 		Text:        m.Text,
@@ -203,6 +206,18 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 				UpdatedAt:  it.UpdatedAt,
 			})
 		}
+		comments := make([]Comment, 0, len(l.Comments))
+		for _, c := range l.Comments {
+			edited := nullable.NewNullNullable[time.Time]()
+			if c.EditedAt != nil {
+				edited = nullable.NewNullableWithValue(*c.EditedAt)
+			}
+			comments = append(comments, Comment{Id: c.ID, ItemId: c.ItemID, AuthorId: c.AuthorID, Text: c.Text, CreatedAt: c.CreatedAt, EditedAt: edited})
+		}
+		photos := make([]Photo, 0, len(l.Photos))
+		for _, p := range l.Photos {
+			photos = append(photos, toPhoto(p))
+		}
 		reservations := make([]Reservation, 0, len(l.Reservations))
 		for _, res := range l.Reservations {
 			reservations = append(reservations, Reservation{ItemId: res.ItemID, ReservedBy: res.ReservedBy})
@@ -220,6 +235,8 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 			CanReserve:   l.CanReserve,
 			Items:        items,
 			Reservations: reservations,
+			Comments:     comments,
+			Photos:       photos,
 		})
 	}
 	for _, res := range r.Results {
@@ -231,4 +248,8 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 		out.Results = append(out.Results, mr)
 	}
 	return out
+}
+
+func toPhoto(p store.Photo) Photo {
+	return Photo{Id: p.ID, ItemId: p.ItemID, UploadedBy: p.UploadedBy, Width: p.Width, Height: p.Height, CreatedAt: p.CreatedAt}
 }

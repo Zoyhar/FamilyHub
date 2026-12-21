@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/api"
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
+	"github.com/Zoyhar/FamilyHub/server/internal/media"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 	"github.com/Zoyhar/FamilyHub/server/internal/webui"
 )
@@ -20,12 +22,16 @@ const (
 	apiBase      = "/api/v1"
 	healthPath   = apiBase + "/healthz"
 	maxBodyBytes = 1 << 20
+	// A photo upload carries a 4 MB image and its thumbnail; phones on a weak signal need time to send it.
+	maxUploadBytes    = 5 << 20
+	uploadReadTimeout = 3 * time.Minute
 )
 
 type Options struct {
 	Version       string
 	Logger        *slog.Logger
 	Store         *store.Store
+	Media         *media.Dir
 	Authenticator auth.Authenticator
 	WebUI         fs.FS
 }
@@ -40,7 +46,7 @@ func New(o Options) http.Handler {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	}
 
-	strict := api.NewStrictHandlerWithOptions(api.NewServer(o.Store, o.Version), nil, api.StrictHTTPServerOptions{
+	strict := api.NewStrictHandlerWithOptions(api.NewServer(o.Store, o.Media, o.Version), nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: writeErr,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeDomainError(o.Logger, w, r, err)
@@ -114,7 +120,13 @@ func sameOrigin(next http.Handler) http.Handler {
 
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		limit := int64(maxBodyBytes)
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, apiBase+"/photos/") {
+			limit = maxUploadBytes
+			// Not every ResponseWriter supports deadlines (httptest's does not); the server default then applies.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadReadTimeout))
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -141,6 +153,11 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.ResponseController reach the connection, e.g. to extend read deadlines.
+func (s *statusRecorder) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
+}
+
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -162,7 +179,10 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 func writeDomainError(logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 	var conflictErr *store.ConflictError
 	var invalidErr *store.InvalidError
+	var maxErr *http.MaxBytesError
 	switch {
+	case errors.As(err, &maxErr):
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "request body is too large")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, store.ErrForbidden):

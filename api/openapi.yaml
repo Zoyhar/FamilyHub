@@ -1107,7 +1107,7 @@ components:
     ListSnapshot:
       type: object
       description: The whole list as the current user may see it.
-      required: [id, kind, title, ownerId, recipientId, audience, version, canManage, canEditItems, canReserve, items, reservations]
+      required: [id, kind, title, ownerId, recipientId, audience, version, canManage, canEditItems, canReserve, items, reservations, comments, photos]
       properties:
         id:
           type: string

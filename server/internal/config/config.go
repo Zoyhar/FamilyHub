@@ -37,6 +37,10 @@ func (c Config) DatabasePath() string {
 	return filepath.Join(c.DataDir, "familyhub.db")
 }
 
+func (c Config) MediaDir() string {
+	return filepath.Join(c.DataDir, "media")
+}
+
 // Load reads the configuration through getenv so tests can inject values.
 func Load(getenv func(string) string) (Config, error) {
 	get := func(key, fallback string) string {
