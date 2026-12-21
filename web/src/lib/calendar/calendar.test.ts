@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCalendarMutation, type CalendarData } from './apply';
-import { occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
+import { nextOccurrenceAfter, occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
 import { fromRule, nthWeekday, splitRule, toRule } from './rules';
 import { addMinutes, instant, parseWall, wallIn } from './time';
 
@@ -73,6 +73,17 @@ describe('occurrences', () => {
 		const [o] = occurrencesBetween([e], new Date(2027, 1, 3, 12), new Date(2027, 1, 3, 13));
 		expect(o.endWall).toBe('2027-02-03');
 		expect(o.end.getTime() - o.start.getTime()).toBe(3 * 86_400_000);
+	});
+
+	it('finds the next occurrence after a date', () => {
+		const from = new Date('2027-04-01T00:00Z');
+		expect(nextOccurrenceAfter([event({})], from)).toBeNull();
+		const later = event({ id: 'l', start: '2028-06-01T10:00', end: '2028-06-01T11:00' });
+		expect(nextOccurrenceAfter([event({}), later], from)?.toISOString()).toBe('2028-06-01T08:00:00.000Z');
+		const weekly = event({ rrule: 'FREQ=WEEKLY;BYDAY=TU', exdates: ['2027-04-06T18:30'] });
+		expect(nextOccurrenceAfter([weekly], from)?.toISOString()).toBe('2027-04-13T16:30:00.000Z');
+		const ended = event({ rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=3' });
+		expect(nextOccurrenceAfter([ended], from)).toBeNull();
 	});
 
 	it('knows its occurrences', () => {
