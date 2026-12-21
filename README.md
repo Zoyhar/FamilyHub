@@ -54,7 +54,7 @@ docker compose up -d
 
 ## Develop
 
-Requirements: Go 1.26+, Node 22+, pnpm 10.
+Requirements: Go 1.27+, Node 22+, pnpm 10.
 
 ```sh
 cd web && pnpm install && cd ..
