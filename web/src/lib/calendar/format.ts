@@ -78,3 +78,15 @@ export function describeRule(rule: string | null, start: string): string {
 	if (r.ends === 'count') return tp('calendar.describe.count', r.count, { rule: text });
 	return text;
 }
+
+/** Google Maps link for a place: Google places open their own page, others their exact coordinates. */
+export function mapsUrl(place: { id: string; address: string; lat: number; lng: number }): string {
+	const q = new URLSearchParams({ api: '1' });
+	if (place.id.startsWith('google:')) {
+		q.set('query', place.address);
+		q.set('query_place_id', place.id.slice('google:'.length));
+	} else {
+		q.set('query', `${place.lat},${place.lng}`);
+	}
+	return `https://www.google.com/maps/search/?${q}`;
+}

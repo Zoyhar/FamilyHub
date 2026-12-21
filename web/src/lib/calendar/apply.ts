@@ -14,9 +14,27 @@ export function cloneCalendarData(d: CalendarData): CalendarData {
 	return {
 		calendars: new Map([...d.calendars].map(([id, c]) => [id, { ...c, audience: [...c.audience] }])),
 		events: new Map(
-			[...d.events].map(([id, e]) => [id, { ...e, exdates: [...e.exdates], participants: [...e.participants], audience: [...e.audience] }])
+			[...d.events].map(([id, e]) => [
+				id,
+				{
+					...e,
+					exdates: [...e.exdates],
+					participants: [...e.participants],
+					audience: [...e.audience],
+					comments: e.comments.map((c) => ({ ...c })),
+					photos: e.photos.map((p) => ({ ...p }))
+				}
+			])
 		)
 	};
+}
+
+function findFeedback<K extends 'comments' | 'photos'>(d: CalendarData, key: K, id: string): { event: CalendarEvent; index: number } | null {
+	for (const event of d.events.values()) {
+		const index = event[key].findIndex((x) => x.id === id);
+		if (index >= 0) return { event, index };
+	}
+	return null;
 }
 
 function dropEvent(d: CalendarData, id: string): void {
@@ -67,6 +85,7 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 				title: m.title,
 				notes: m.notes ?? '',
 				location: m.location ?? '',
+				...(m.place ? { place: m.place } : {}),
 				start: m.start,
 				end: m.end,
 				allDay: m.allDay ?? false,
@@ -81,7 +100,9 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 				createdBy: me,
 				updatedAt: now.toISOString(),
 				canDelete: true,
-				canShare: !series
+				canShare: !series,
+				comments: [],
+				photos: []
 			});
 			return true;
 		}
@@ -91,6 +112,8 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 			if (m.title !== undefined) e.title = m.title;
 			if (m.notes !== undefined) e.notes = m.notes;
 			if (m.location !== undefined) e.location = m.location;
+			if (m.place) e.place = m.place;
+			else if (m.clearPlace) delete e.place;
 			if (m.start !== undefined) e.start = m.start;
 			if (m.end !== undefined) e.end = m.end;
 			if (m.allDay !== undefined) e.allDay = m.allDay;
@@ -113,8 +136,40 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 			const e = d.events.get(m.targetId);
 			if (!e || !m.recurrenceId) return true;
 			if (!e.exdates.includes(m.recurrenceId)) e.exdates.push(m.recurrenceId);
+			e.comments = e.comments.filter((c) => c.recurrenceId !== m.recurrenceId);
+			e.photos = e.photos.filter((p) => p.recurrenceId !== m.recurrenceId);
 			for (const [id, o] of d.events) if (o.recurrenceOf === e.id && o.recurrenceId === m.recurrenceId) d.events.delete(id);
 			return true;
+		}
+		case 'addComment': {
+			const e = m.eventId ? d.events.get(m.eventId) : undefined;
+			const text = m.text?.trim();
+			if (!e || !text || e.comments.some((c) => c.id === m.targetId)) return !!m.eventId;
+			e.comments.push({
+				id: m.targetId,
+				recurrenceId: m.recurrenceId ?? null,
+				authorId: me,
+				text,
+				createdAt: now.toISOString(),
+				editedAt: null
+			});
+			return true;
+		}
+		case 'editComment': {
+			const found = findFeedback(d, 'comments', m.targetId);
+			const text = m.text?.trim();
+			if (!found || !text) return false;
+			const c = found.event.comments[found.index];
+			c.text = text;
+			c.editedAt = now.toISOString();
+			return true;
+		}
+		case 'deleteComment':
+		case 'deletePhoto': {
+			const key = m.type === 'deleteComment' ? 'comments' : 'photos';
+			const found = findFeedback(d, key, m.targetId);
+			found?.event[key].splice(found.index, 1);
+			return !!found;
 		}
 	}
 	return false;

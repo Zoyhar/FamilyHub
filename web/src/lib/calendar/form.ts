@@ -1,4 +1,4 @@
-import type { Principal } from '../api/client';
+import type { Place, Principal } from '../api/client';
 import type { Mutation } from '../lists/apply';
 import type { CalendarEvent } from './occurrences';
 import { defaultRepeat, fromRule, toRule, type Repeat } from './rules';
@@ -16,6 +16,7 @@ export interface EventValues {
 	repeat: Repeat;
 	participants: string[];
 	location: string;
+	place: Place | null;
 	notes: string;
 	customAudience: boolean;
 	audience: Principal[];
@@ -33,6 +34,7 @@ export function newValues(calendarId: string, date: string, me: string): EventVa
 		repeat: defaultRepeat(date),
 		participants: [me],
 		location: '',
+		place: null,
 		notes: '',
 		customAudience: false,
 		audience: []
@@ -52,6 +54,7 @@ export function valuesOf(e: CalendarEvent, startWall = e.start, endWall = e.end,
 		repeat: fromRule(rule, startWall),
 		participants: [...e.participants],
 		location: e.location,
+		place: e.place ? { ...e.place } : null,
 		notes: e.notes,
 		customAudience: e.customAudience,
 		audience: [...e.audience]
@@ -96,6 +99,7 @@ export function allFields(v: EventValues, timeZone: string, repeats = true): Fie
 		notes: v.notes.trim()
 	};
 	if (repeats) fields.rrule = toRule(v.repeat, start);
+	if (v.place) fields.place = v.place;
 	if (v.customAudience) {
 		fields.customAudience = true;
 		fields.audience = v.audience;
@@ -114,6 +118,10 @@ export function changedFields(before: EventValues, after: EventValues, repeats: 
 	if (after.title.trim() !== before.title) out.title = after.title.trim();
 	if (after.location.trim() !== before.location) out.location = after.location.trim();
 	if (after.notes.trim() !== before.notes) out.notes = after.notes.trim();
+	if (JSON.stringify(after.place) !== JSON.stringify(before.place)) {
+		if (after.place) out.place = after.place;
+		else out.clearPlace = true;
+	}
 	if (b.start !== a.start || after.allDay !== before.allDay) out.start = b.start;
 	if (b.end !== a.end || after.allDay !== before.allDay) out.end = b.end;
 	if (after.allDay !== before.allDay) out.allDay = after.allDay;

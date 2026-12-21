@@ -117,3 +117,30 @@ test('the month view follows its arrows and the scroll', async ({ browser }) => 
 	await a.getByRole('button', { name: 'Today', exact: true }).click();
 	await expect(a.locator(`[data-month="${month(0)}"] h3`)).toBeInViewport();
 });
+
+test('a comment belongs to the occurrence it was written on', async ({ browser }) => {
+	const stamp = Date.now();
+	const calendar = `Lessons ${stamp}`;
+	const title = `Piano ${stamp}`;
+	const [first, second] = [inDays(4), inDays(11)];
+	const a = await as(browser, alice);
+	const b = await as(browser, bob);
+
+	await createCalendar(a, calendar);
+	await createEvent(a, calendar, title, first, 'weekly');
+
+	await (await openDay(b, second, title)).click();
+	const text = `Bring the scores ${stamp}`;
+	await b.getByRole('textbox', { name: 'Write a comment' }).fill(text);
+	const pushed = b.waitForResponse((r) => r.url().endsWith('/api/v1/sync') && !!r.request().postData()?.includes(text));
+	await b.getByRole('button', { name: 'Send' }).click();
+	await pushed;
+
+	await expect(async () => {
+		await (await openDay(a, second, title)).click();
+		await expect(a.getByText(text)).toBeVisible({ timeout: 2_000 });
+	}).toPass();
+	await (await openDay(a, first, title)).click();
+	await expect(a.getByRole('heading', { name: title })).toBeVisible();
+	await expect(a.getByText(text)).toHaveCount(0);
+});

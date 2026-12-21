@@ -61,6 +61,25 @@ Open `https://hub.thelen-family.be`, sign in, then:
 - When they sign in, their account is created and the invitation accepted automatically. People who already have an account see the invitation on their home screen and choose to join.
 - **Children** without an email get a *child profile* (household page → *Add a child profile*). Later, a guardian can give them their own account from the child's page: the invitation goes to the child's new email address and the profile, with everything attached to it, becomes theirs on first sign-in.
 
+## 6. Address search (optional)
+
+When someone types a place in an event, FamilyHub suggests addresses and the event then links to Google Maps. The search runs on the server, so keys never reach phones:
+
+- **Without configuration** it uses OpenStreetMap through the public [Photon](https://photon.komoot.io) server: free, no key, good for streets and towns, weaker for shops and venues.
+- **With a Google key** it uses Google Places, which knows businesses, schools and sports halls. A family stays far below the free monthly usage, and the caps below make sure it stays free.
+- `FAMILYHUB_PLACES=off` disables suggestions; the place is then plain text.
+
+Getting a Google key:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (e.g. *familyhub*) and link a billing account. Google requires one even for free usage.
+2. *APIs & Services → Library*: enable **Places API (New)** only.
+3. *APIs & Services → Credentials → Create credentials → API key*. Edit the key: under *API restrictions*, choose *Restrict key* → **Places API (New)**. Leave *Application restrictions* on *None*: the calls come from your NAS, whose address may change.
+4. Caps, so a bug or a leaked key can't cost money: *APIs & Services → Places API (New) → Quotas & System Limits*, then lower the per-minute (and, where offered, per-day) limits of *Autocomplete* and *Get Place* to a few dozen per minute. FamilyHub also limits each person to 30 searches a minute.
+5. *Billing → Budgets & alerts*: create a budget of 1 € with an email alert at 50 %.
+6. Put the key in `.env` as `GOOGLE_PLACES_KEY=…` and run `docker compose up -d`. The start-up log line shows `places=google`.
+
+Suggestions use Google's autocomplete sessions: typing and then picking one suggestion is billed as a single *Place Details Essentials* request. Should Google refuse (quota reached, key revoked), typing keeps working and the place is saved as typed.
+
 ## Updating
 
 ```sh

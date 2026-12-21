@@ -19,6 +19,10 @@ export type SyncRequest = Schemas['SyncRequest'];
 export type SyncResponse = Schemas['SyncResponse'];
 export type Photo = Schemas['Photo'];
 export type Comment = Schemas['Comment'];
+export type UploadedPhoto = Schemas['UploadedPhoto'];
+export type Place = Schemas['Place'];
+export type PlaceSuggestion = Schemas['PlaceSuggestion'];
+export type PlaceSuggestions = Schemas['PlaceSuggestions'];
 
 const BASE = '/api/v1';
 const CACHE_PREFIX = 'familyhub.cache:';
@@ -167,11 +171,16 @@ export const api = {
 	clearRelation: (id: string) => request<void>('DELETE', `/people/${id}/relation`),
 	addGuardian: (id: string, userId: string) => request<Person>('POST', `/people/${id}/guardians`, { userId }),
 
+	suggestPlaces: (q: string, session: string, lang: string) =>
+		request<PlaceSuggestions>('GET', `/places/suggestions?${new URLSearchParams({ q, session, lang })}`),
+	placeDetails: (id: string, session: string, lang: string) =>
+		request<Place>('GET', `/places/details?${new URLSearchParams({ id, session, lang })}`),
+
 	sync: (body: SyncRequest) => request<SyncResponse>('POST', '/sync', body),
 
-	/** Form fields itemId, width, height and the JPEG files photo and thumb; replays are no-ops. */
+	/** Form fields itemId or eventId (+ recurrenceId), width, height and the JPEG files photo and thumb; replays are no-ops. */
 	uploadPhoto: async (id: string, form: FormData) =>
-		(await (await send('PUT', `/photos/${encodeURIComponent(id)}`, form)).json()) as Photo,
+		(await (await send('PUT', `/photos/${encodeURIComponent(id)}`, form)).json()) as UploadedPhoto,
 	photoThumb: async (id: string) =>
 		(await send('GET', `/photos/${encodeURIComponent(id)}?size=thumb`, undefined, { Accept: 'image/jpeg' })).blob()
 };

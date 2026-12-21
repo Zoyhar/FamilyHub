@@ -1,13 +1,15 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { t } from '#lib/i18n/index.svelte.js';
+	import { t, tp } from '#lib/i18n/index.svelte.js';
+	import { BIRTHDAY_COLOR, BIRTHDAYS, birthdayEvents, type Birthday } from '#lib/calendar/birthdays.js';
 	import { dayHeading, monthTitle, weekdayName } from '#lib/calendar/format.js';
 	import { hiddenCalendars } from '#lib/calendar/hidden.svelte.js';
 	import { nextOccurrenceAfter, occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
 	import { addDays, formatWall, parseWall, today, weekday } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
+	import { session } from '#lib/session.svelte.js';
 	import EventRow from '#lib/calendar/EventRow.svelte';
 	import MonthScroller from '#lib/calendar/MonthScroller.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -30,8 +32,27 @@
 	}
 
 	const calendars = $derived([...listSync.calendar.calendars.values()].sort((a, b) => a.name.localeCompare(b.name)));
-	const colorOf = (id: string) => listSync.calendar.calendars.get(id)?.color ?? 'var(--calendar)';
+	const colorOf = (id: string) => (id === BIRTHDAYS ? BIRTHDAY_COLOR : (listSync.calendar.calendars.get(id)?.color ?? 'var(--calendar)'));
 	const shown = $derived([...listSync.calendar.events.values()].filter((e) => !hiddenCalendars.ids.has(e.calendarId)));
+
+	const birthdays = $derived.by((): Birthday[] => {
+		const me = session.me;
+		const out = people.list.filter((p) => p.birthdate && p.id !== me?.id).map((p) => ({ personId: p.id, birthdate: p.birthdate! }));
+		if (me?.birthdate) out.push({ personId: me.id, birthdate: me.birthdate });
+		return out;
+	});
+	const birthdayTitle = (id: string, age: number) =>
+		age > 0 ? tp('calendar.birthday', age, { name: people.nameOf(id) }) : t('calendar.birth', { name: people.nameOf(id) });
+
+	/** Events to expand between two dates, with the birthdays of those years unless hidden. */
+	function eventsBetween(from: Date, to: Date) {
+		if (hiddenCalendars.ids.has(BIRTHDAYS) || birthdays.length === 0) return shown;
+		return [...shown, ...birthdayEvents(birthdays, from.getFullYear(), to.getFullYear(), birthdayTitle)];
+	}
+	const chips = $derived([
+		...calendars,
+		...(birthdays.length > 0 ? [{ id: BIRTHDAYS, name: t('calendar.birthdays'), color: BIRTHDAY_COLOR }] : [])
+	]);
 	const canAdd = $derived(calendars.some((c) => c.canAddEvents));
 
 	const localDay = (d: Date) => formatWall({ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), h: 0, min: 0 }, true);
@@ -43,7 +64,9 @@
 	/** Occurrences grouped by the local days they cover. */
 	function byDay(from: string, days: number): Map<string, Occurrence[]> {
 		const out = new Map<string, Occurrence[]>();
-		for (const o of occurrencesBetween(shown, midnight(from), midnight(addDays(from, days)))) {
+		const start = midnight(from);
+		const end = midnight(addDays(from, days));
+		for (const o of occurrencesBetween(eventsBetween(start, end), start, end)) {
 			let day = localDay(o.start < midnight(from) ? midnight(from) : o.start);
 			const last = o.allDay ? o.endWall : localDay(new Date(o.end.getTime() - 1));
 			for (let i = 0; day <= last && i < days; i++, day = addDays(day, 1)) {
@@ -58,7 +81,11 @@
 
 	let agendaDays = $state(AGENDA_STEP);
 	const agenda = $derived(view === 'agenda' ? [...byDay(today(), agendaDays)].filter(([d]) => d >= today()) : []);
-	const nextLater = $derived(view === 'agenda' ? nextOccurrenceAfter(shown, midnight(addDays(today(), agendaDays))) : null);
+	const nextLater = $derived.by(() => {
+		if (view !== 'agenda') return null;
+		const after = midnight(addDays(today(), agendaDays));
+		return nextOccurrenceAfter(eventsBetween(after, new Date(after.getFullYear() + 1, 11, 31)), after);
+	});
 
 	/** Shows more days, reaching at least the next event however far it is. */
 	function showMore() {
@@ -101,9 +128,9 @@
 	<a class="manage" href="/calendar/calendars">{t('calendar.manage')} <Icon name="chevron" size={16} /></a>
 </div>
 
-{#if calendars.length > 1}
+{#if chips.length > 1}
 	<div class="chips">
-		{#each calendars as c (c.id)}
+		{#each chips as c (c.id)}
 			<button
 				class="chip"
 				aria-pressed={!hiddenCalendars.ids.has(c.id)}

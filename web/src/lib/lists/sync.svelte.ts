@@ -2,7 +2,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { api, ApiError, AuthExpiredError, OfflineError } from '../api/client';
 import { applyCalendarMutation, cloneCalendarData, type CalendarData } from '../calendar/apply';
 import { viewOf, type ListSnapshot, type Lists, type Mutation } from './apply';
-import { localDb, type OutboxEntry, type PendingUpload } from './db';
+import { localDb, type OutboxEntry, type PendingUpload, type PhotoTarget } from './db';
 import type { PreparedPhoto } from './images';
 
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
@@ -90,12 +90,11 @@ class ListSync {
 		this.pushTimer = setTimeout(() => void this.sync(), PUSH_DELAY_MS);
 	}
 
-	/** Keeps a photo on this device and sends it once its item has reached the server. */
-	async addPhoto(listId: string, itemId: string, photo: PreparedPhoto): Promise<void> {
+	/** Keeps a photo on this device and sends it once its item or event has reached the server. */
+	async addPhoto(target: PhotoTarget, photo: PreparedPhoto): Promise<void> {
 		const upload: PendingUpload = {
+			...target,
 			id: crypto.randomUUID(),
-			listId,
-			itemId,
 			width: photo.width,
 			height: photo.height,
 			createdAt: new Date().toISOString(),
@@ -191,7 +190,12 @@ class ListSync {
 	private async uploadNext(): Promise<void> {
 		const u = this.uploads[0];
 		const form = new FormData();
-		form.set('itemId', u.itemId);
+		if ('eventId' in u) {
+			form.set('eventId', u.eventId);
+			if (u.recurrenceId) form.set('recurrenceId', u.recurrenceId);
+		} else {
+			form.set('itemId', u.itemId);
+		}
 		form.set('width', String(u.width));
 		form.set('height', String(u.height));
 		form.set('photo', u.full, 'photo.jpg');
@@ -200,7 +204,7 @@ class ListSync {
 		try {
 			await api.uploadPhoto(u.id, form);
 		} catch (error) {
-			// The item is gone, the list unshared or the photo refused: retrying won't help.
+			// The item or event is gone, unshared or the photo refused: retrying won't help.
 			if (!(error instanceof ApiError) || error.status >= 500) throw error;
 			accepted = false;
 		}
@@ -223,6 +227,7 @@ class ListSync {
 		try {
 			const wanted = new Set<string>();
 			for (const l of this.view.values()) for (const p of l.photos) wanted.add(p.id);
+			for (const e of this.calendar.events.values()) for (const p of e.photos) wanted.add(p.id);
 			for (const id of [...this.thumbs.keys()]) if (!wanted.has(id)) this.forgetThumb(id);
 			const cachedIds = (await localDb.thumbs.toCollection().primaryKeys()) as string[];
 			const stale = cachedIds.filter((id) => !wanted.has(id));
@@ -264,13 +269,19 @@ class ListSync {
 		const view = viewOf(this.base, mutations, this.me);
 		const calendar = cloneCalendarData(this.calendarBase);
 		for (const m of mutations) applyCalendarMutation(calendar, m, this.me);
-		this.calendar = calendar;
 		for (const u of this.uploads) {
+			const photo = { id: u.id, uploadedBy: this.me, width: u.width, height: u.height, createdAt: u.createdAt };
+			if ('eventId' in u) {
+				const event = calendar.events.get(u.eventId);
+				if (event && !event.photos.some((p) => p.id === u.id)) event.photos.push({ ...photo, recurrenceId: u.recurrenceId });
+				continue;
+			}
 			const list = view.get(u.listId);
 			if (!list?.items.some((it) => it.id === u.itemId) || list.photos.some((p) => p.id === u.id)) continue;
-			list.photos.push({ id: u.id, itemId: u.itemId, uploadedBy: this.me, width: u.width, height: u.height, createdAt: u.createdAt });
+			list.photos.push({ ...photo, itemId: u.itemId });
 		}
 		this.view = view;
+		this.calendar = calendar;
 		this.unsent.clear();
 		for (const u of this.uploads) this.unsent.add(u.id);
 		this.pending = this.outbox.length + this.uploads.length;
