@@ -49,12 +49,40 @@ func (g *Google) do(req *http.Request, fieldMask string, out any) error {
 		// The daily cap set in the Google Cloud console was reached.
 		return fmt.Errorf("%w: quota exceeded", ErrUnavailable)
 	case res.StatusCode != http.StatusOK:
-		return fmt.Errorf("%w: google answered %d", ErrUnavailable, res.StatusCode)
+		return fmt.Errorf("%w: google answered %d%s", ErrUnavailable, res.StatusCode, googleReason(body))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return nil
+}
+
+// googleReason is Google's explanation of a refusal (API disabled, key restricted, billing…),
+// so the server log tells the admin what to fix. It never contains the key.
+func googleReason(body []byte) string {
+	var e struct {
+		Error struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil || e.Error.Message == "" {
+		return ""
+	}
+	reason := e.Error.Status
+	for _, d := range e.Error.Details {
+		if d.Reason != "" {
+			reason = d.Reason
+		}
+	}
+	msg := e.Error.Message
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "…"
+	}
+	return fmt.Sprintf(" (%s: %s)", reason, msg)
 }
 
 func (g *Google) Suggest(ctx context.Context, query, session, lang string) ([]Suggestion, error) {

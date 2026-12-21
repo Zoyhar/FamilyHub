@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,5 +134,19 @@ func TestLimiter(t *testing.T) {
 	now = now.Add(61 * time.Second)
 	if !l.Allow("anna") {
 		t.Fatal("the window should have moved on")
+	}
+}
+
+func TestGoogleRefusalExplainsWhy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":403,"message":"Places API (New) has not been used in project 123 before or it is disabled.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED"}]}}`))
+	}))
+	defer srv.Close()
+	g := NewGoogle("secret-key")
+	g.base = srv.URL
+	_, err := g.Suggest(context.Background(), "wavre", "s", "fr")
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "SERVICE_DISABLED: Places API (New) has not been used") || strings.Contains(err.Error(), "secret-key") {
+		t.Fatalf("err = %v", err)
 	}
 }
