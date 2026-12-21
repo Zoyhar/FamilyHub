@@ -9,6 +9,7 @@
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import EventRow from '#lib/calendar/EventRow.svelte';
+	import MonthScroller from '#lib/calendar/MonthScroller.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import SyncStatus from '#lib/lists/SyncStatus.svelte';
 
@@ -60,22 +61,19 @@
 
 	// --- Month ----------------------------------------------------------------------------------
 
-	const month = $derived(parseWall(selected));
-	const gridStart = $derived.by(() => {
-		const first = formatWall({ ...month, d: 1, h: 0, min: 0 }, true);
-		return addDays(first, -weekday(first));
-	});
-	const grid = $derived(Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)));
-	const monthEvents = $derived(view === 'month' ? byDay(gridStart, 42) : new Map<string, Occurrence[]>());
+	let scroller = $state<MonthScroller>();
+	let visible = $state(parseWall(page.url.searchParams.get('day') ?? today()));
+	let range = $state({ from: today(), days: 0 });
+	const monthEvents = $derived(view === 'month' && range.days > 0 ? byDay(range.from, range.days) : new Map<string, Occurrence[]>());
 	const dayEvents = $derived(monthEvents.get(selected) ?? []);
-
-	function shiftMonth(delta: number) {
-		const d = new Date(month.y, month.m - 1 + delta, 1);
-		navigate({ day: formatWall({ y: d.getFullYear(), m: d.getMonth() + 1, d: 1, h: 0, min: 0 }, true) });
-	}
 
 	function dots(day: string): string[] {
 		return [...new Set((monthEvents.get(day) ?? []).map((o) => colorOf(o.event.calendarId)))].slice(0, 3);
+	}
+
+	function goToday() {
+		navigate({ day: today() });
+		void scroller?.scrollToMonth(parseWall(today()));
 	}
 </script>
 
@@ -135,38 +133,12 @@
 	{/if}
 {:else}
 	<div class="month-head">
-		<button class="nav" aria-label={t('calendar.previousMonth')} onclick={() => shiftMonth(-1)}>‹</button>
-		<h2>{monthTitle(month.y, month.m)}</h2>
-		<button class="nav" aria-label={t('calendar.nextMonth')} onclick={() => shiftMonth(1)}>›</button>
-		<button class="button secondary small" onclick={() => navigate({ day: today() })}>{t('calendar.today')}</button>
+		<button class="nav" aria-label={t('calendar.previousMonth')} onclick={() => scroller?.step(-1)}>‹</button>
+		<h2 aria-live="polite">{monthTitle(visible.y, visible.m)}</h2>
+		<button class="nav" aria-label={t('calendar.nextMonth')} onclick={() => scroller?.step(1)}>›</button>
+		<button class="button secondary small" onclick={goToday}>{t('calendar.today')}</button>
 	</div>
-	<div class="grid" role="grid">
-		<div class="weekdays" role="row">
-			{#each Array.from({ length: 7 }, (_, i) => i) as i (i)}
-				<span role="columnheader" title={weekdayName(i)}>{weekdayName(i, 'narrow')}</span>
-			{/each}
-		</div>
-		{#each Array.from({ length: 6 }, (_, w) => grid.slice(w * 7, w * 7 + 7)) as week, w (w)}
-			<div class="week" role="row">
-				{#each week as day (day)}
-					<button
-						role="gridcell"
-						class="cell"
-						class:other={parseWall(day).m !== month.m}
-						class:today={day === today()}
-						aria-selected={day === selected}
-						aria-label={dayHeading(day)}
-						onclick={() => navigate({ day })}
-					>
-						<span class="num">{parseWall(day).d}</span>
-						<span class="dots">
-							{#each dots(day) as color (color)}<span style:background={color}></span>{/each}
-						</span>
-					</button>
-				{/each}
-			</div>
-		{/each}
-	</div>
+	<MonthScroller bind:this={scroller} bind:visible bind:range {selected} {dots} onselect={(day) => navigate({ day })} />
 	<section class="day">
 		<h2>{dayHeading(selected)}</h2>
 		{#if dayEvents.length === 0}
@@ -289,76 +261,6 @@
 		background: transparent;
 		color: var(--text);
 		font-size: 24px;
-	}
-
-	.grid {
-		display: grid;
-		gap: 2px;
-	}
-
-	.weekdays,
-	.week {
-		display: grid;
-		grid-template-columns: repeat(7, 1fr);
-		gap: 2px;
-	}
-
-	.weekdays span {
-		text-align: center;
-		color: var(--text-muted);
-		font-size: 12px;
-		text-transform: uppercase;
-	}
-
-	.cell {
-		display: grid;
-		justify-items: center;
-		align-content: start;
-		gap: 3px;
-		min-height: 48px;
-		padding: 6px 0;
-		border: 0;
-		border-radius: var(--radius-small);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-	}
-
-	.cell.other {
-		background: transparent;
-		color: var(--text-muted);
-	}
-
-	.cell.today .num {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		margin: -3px 0;
-		border-radius: 50%;
-		background: var(--accent);
-		color: #fff;
-		font-weight: 600;
-	}
-
-	.cell[aria-selected='true'] {
-		box-shadow: inset 0 0 0 2px var(--accent);
-	}
-
-	.num {
-		font-size: 15px;
-	}
-
-	.dots {
-		display: flex;
-		gap: 3px;
-		min-height: 6px;
-	}
-
-	.dots span {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
 	}
 
 	.center {
