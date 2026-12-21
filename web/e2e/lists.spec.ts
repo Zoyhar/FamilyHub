@@ -47,6 +47,7 @@ async function openList(page: Page, title: string) {
 		await expect(link).toBeVisible({ timeout: 2_000 });
 	}).toPass();
 	await link.click();
+	await expect(page.getByRole('heading', { name: title })).toBeVisible();
 }
 
 function items(page: Page) {
@@ -108,4 +109,69 @@ test('a wish list hides reservations from its owner', async ({ browser }) => {
 	await a.reload();
 	await expect(a.getByRole('button', { name: 'Book', exact: true })).toBeVisible();
 	await expect(a.getByText(/Reserved by|giving it/)).toHaveCount(0);
+});
+
+const redPng = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAV0lEQVR4Xu3RAQkAIQAEQTXNh7A/xpJPsQgzCe7YefY3XrZeHv9zoKZATYGaAjUFagrUFKgpUFOgpkBNgZoCNQVqCtQUqClQU6CmQE2BmgI1BWoK1BSoXVaXAYyX6qBHAAAAAElFTkSuQmCC',
+	'base64'
+);
+
+async function openItem(page: Page, text: string) {
+	await page.getByRole('link', { name: `Photos and comments for “${text}”` }).click();
+	await expect(page.getByRole('heading', { name: text })).toBeVisible();
+}
+
+test('a photo and a comment added offline reach the others', async ({ browser }) => {
+	const title = `Photos ${Date.now()}`;
+	const a = await as(browser, alice);
+	const b = await as(browser, bob);
+
+	await createList(a, title);
+	await addItem(a, 'Milk');
+	await openItem(a, 'Milk');
+
+	await a.context().setOffline(true);
+	await a.locator('input[type=file]').setInputFiles({ name: 'milk.png', mimeType: 'image/png', buffer: redPng });
+	await expect(a.locator('.unsent')).toHaveCount(1);
+	await a.getByLabel('Write a comment').fill('The green bottle');
+	await a.getByRole('button', { name: 'Send' }).click();
+	await expect(a.getByText('The green bottle')).toBeVisible();
+
+	const uploaded = a.waitForResponse((r) => r.url().includes('/api/v1/photos/') && r.request().method() === 'PUT');
+	await a.context().setOffline(false);
+	expect((await uploaded).status()).toBe(200);
+	await expect(a.locator('.unsent')).toHaveCount(0);
+
+	await openList(b, title);
+	const details = b.getByRole('link', { name: 'Photos and comments for “Milk”' });
+	await expect(async () => {
+		await b.reload();
+		await expect(details).toContainText('1', { timeout: 2_000 });
+	}).toPass();
+	await details.click();
+	await expect(b.getByText('The green bottle')).toBeVisible();
+	const thumb = b.locator('button.thumb img');
+	await expect(thumb).toHaveCount(1);
+	await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
+
+test('givers’ comments on a wish stay hidden from the recipient', async ({ browser }) => {
+	const title = `Secret ${Date.now()}`;
+	const a = await as(browser, alice);
+	const b = await as(browser, bob);
+
+	await createList(a, title, 'Gift list');
+	await addItem(a, 'Scarf', 'Add a wish');
+
+	await openList(b, title);
+	await openItem(b, 'Scarf');
+	const pushed = b.waitForResponse((r) => r.url().endsWith('/api/v1/sync') && !!r.request().postData()?.includes('Buying it'));
+	await b.getByLabel('Write a comment').fill('Buying it with Carol');
+	await b.getByRole('button', { name: 'Send' }).click();
+	await pushed;
+
+	await a.reload();
+	await openItem(a, 'Scarf');
+	await expect(a.getByText('No comments yet.')).toBeVisible();
+	await expect(a.getByText('Buying it with Carol')).toHaveCount(0);
 });

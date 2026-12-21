@@ -58,6 +58,8 @@ type ListSnapshot struct {
 	CanReserve   bool
 	Items        []ListItem
 	Reservations []Reservation
+	Comments     []Comment
+	Photos       []Photo
 }
 
 // listAccess is what a viewer may do with one list.
@@ -223,7 +225,13 @@ func snapshot(ctx context.Context, q querier, viewer, listID string, a listAcces
 		if err := res.Err(); err != nil {
 			return ListSnapshot{}, err
 		}
+		res.Close()
 	}
+	comments, photos, err := listFeedback(ctx, q, viewer, listID, a)
+	if err != nil {
+		return ListSnapshot{}, err
+	}
+	l.Comments, l.Photos = comments, photos
 	return l, nil
 }
 

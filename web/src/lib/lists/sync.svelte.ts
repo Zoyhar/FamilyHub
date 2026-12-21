@@ -1,12 +1,15 @@
-import { api, AuthExpiredError, OfflineError } from '../api/client';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { api, ApiError, AuthExpiredError, OfflineError } from '../api/client';
 import { viewOf, type ListSnapshot, type Lists, type Mutation } from './apply';
-import { localDb, type OutboxEntry } from './db';
+import { localDb, type OutboxEntry, type PendingUpload } from './db';
+import type { PreparedPhoto } from './images';
 
 export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error';
 
 const PUSH_DELAY_MS = 400;
 const POLL_INTERVAL_MS = 30_000;
 const BATCH = 500;
+const THUMB_FETCHES = 3;
 
 /**
  * Offline-first lists: the UI reads a local view (server snapshots + queued changes), every
@@ -18,11 +21,17 @@ class ListSync {
 	pending = $state(0);
 	rejected = $state(0);
 	ready = $state(false);
+	/** Object URLs of thumbnails, from this device's uploads or the local cache. */
+	thumbs = new SvelteMap<string, string>();
+	/** Photos taken on this device and not yet on the server. */
+	unsent = new SvelteSet<string>();
 
 	private me = '';
 	private base: Lists = new Map();
 	private outbox: OutboxEntry[] = [];
+	private uploads: PendingUpload[] = [];
 	private running = false;
+	private fetchingThumbs = false;
 	private again = false;
 	private pushTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopTriggers: (() => void) | undefined;
@@ -31,12 +40,19 @@ class ListSync {
 	async start(me: string): Promise<void> {
 		if (this.me === me && this.ready) return;
 		this.me = me;
-		const [lists, outbox] = await Promise.all([localDb.lists.toArray(), localDb.outbox.orderBy('seq').toArray()]);
+		const [lists, outbox, uploads] = await Promise.all([
+			localDb.lists.toArray(),
+			localDb.outbox.orderBy('seq').toArray(),
+			localDb.uploads.toArray()
+		]);
 		this.base = new Map(lists.map((l) => [l.id, l]));
 		this.outbox = outbox;
+		this.uploads = uploads.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		for (const u of uploads) this.thumbs.set(u.id, URL.createObjectURL(u.thumb));
 		this.refresh();
 		this.ready = true;
 		this.watch();
+		void this.fetchThumbs(); // cached thumbnails show even if the first sync fails offline
 		void this.sync();
 	}
 
@@ -48,6 +64,9 @@ class ListSync {
 		this.me = '';
 		this.base = new Map();
 		this.outbox = [];
+		this.uploads = [];
+		for (const url of this.thumbs.values()) URL.revokeObjectURL(url);
+		this.thumbs.clear();
 		this.refresh();
 	}
 
@@ -64,6 +83,37 @@ class ListSync {
 		this.pushTimer = setTimeout(() => void this.sync(), PUSH_DELAY_MS);
 	}
 
+	/** Keeps a photo on this device and sends it once its item has reached the server. */
+	async addPhoto(listId: string, itemId: string, photo: PreparedPhoto): Promise<void> {
+		const upload: PendingUpload = {
+			id: crypto.randomUUID(),
+			listId,
+			itemId,
+			width: photo.width,
+			height: photo.height,
+			createdAt: new Date().toISOString(),
+			full: photo.full,
+			thumb: photo.thumb
+		};
+		await localDb.uploads.add(upload);
+		this.uploads.push(upload);
+		this.thumbs.set(upload.id, URL.createObjectURL(upload.thumb));
+		this.refresh();
+		clearTimeout(this.pushTimer);
+		this.pushTimer = setTimeout(() => void this.sync(), PUSH_DELAY_MS);
+	}
+
+	async deletePhoto(id: string): Promise<void> {
+		if (this.uploads.some((u) => u.id === id)) {
+			await localDb.uploads.delete(id);
+			this.uploads = this.uploads.filter((u) => u.id !== id);
+			this.forgetThumb(id);
+			this.refresh();
+			return;
+		}
+		await this.mutate({ type: 'deletePhoto', targetId: id });
+	}
+
 	async sync(): Promise<void> {
 		if (!this.me) return;
 		if (this.running) {
@@ -76,8 +126,14 @@ class ListSync {
 			do {
 				this.again = false;
 				await this.syncOnce();
+				// Photos go after the changes that create their items; each one changes a list, so pull again.
+				if (this.outbox.length === 0 && this.uploads.length > 0) {
+					await this.uploadNext();
+					this.again = true;
+				}
 			} while (this.again || this.outbox.length > 0);
 			this.status = 'idle';
+			void this.fetchThumbs();
 		} catch (error) {
 			if (error instanceof AuthExpiredError) this.status = 'idle';
 			else this.status = error instanceof OfflineError ? 'offline' : 'error';
@@ -104,9 +160,88 @@ class ListSync {
 		this.refresh();
 	}
 
+	private async uploadNext(): Promise<void> {
+		const u = this.uploads[0];
+		const form = new FormData();
+		form.set('itemId', u.itemId);
+		form.set('width', String(u.width));
+		form.set('height', String(u.height));
+		form.set('photo', u.full, 'photo.jpg');
+		form.set('thumb', u.thumb, 'thumb.jpg');
+		let accepted = true;
+		try {
+			await api.uploadPhoto(u.id, form);
+		} catch (error) {
+			// The item is gone, the list unshared or the photo refused: retrying won't help.
+			if (!(error instanceof ApiError) || error.status >= 500) throw error;
+			accepted = false;
+		}
+		await localDb.transaction('rw', localDb.uploads, localDb.thumbs, async () => {
+			await localDb.uploads.delete(u.id);
+			if (accepted) await localDb.thumbs.put({ id: u.id, blob: u.thumb });
+		});
+		this.uploads = this.uploads.filter((x) => x.id !== u.id);
+		if (!accepted) {
+			this.rejected++;
+			this.forgetThumb(u.id);
+		}
+		this.refresh();
+	}
+
+	/** Loads missing thumbnails from the local cache or the server, and drops those of removed photos. */
+	private async fetchThumbs(): Promise<void> {
+		if (this.fetchingThumbs) return;
+		this.fetchingThumbs = true;
+		try {
+			const wanted = new Set<string>();
+			for (const l of this.view.values()) for (const p of l.photos) wanted.add(p.id);
+			for (const id of [...this.thumbs.keys()]) if (!wanted.has(id)) this.forgetThumb(id);
+			const cachedIds = (await localDb.thumbs.toCollection().primaryKeys()) as string[];
+			const stale = cachedIds.filter((id) => !wanted.has(id));
+			if (stale.length > 0) await localDb.thumbs.bulkDelete(stale);
+
+			const missing = [...wanted].filter((id) => !this.thumbs.has(id));
+			const cached = await localDb.thumbs.bulkGet(missing);
+			const toFetch: string[] = [];
+			missing.forEach((id, i) => {
+				const hit = cached[i];
+				if (hit) this.thumbs.set(id, URL.createObjectURL(hit.blob));
+				else toFetch.push(id);
+			});
+			const worker = async () => {
+				for (let id = toFetch.shift(); id; id = toFetch.shift()) {
+					try {
+						const blob = await api.photoThumb(id);
+						await localDb.thumbs.put({ id, blob });
+						this.thumbs.set(id, URL.createObjectURL(blob));
+					} catch (error) {
+						if (!(error instanceof ApiError)) return; // offline or signed out: try at the next sync
+					}
+				}
+			};
+			await Promise.all(Array.from({ length: THUMB_FETCHES }, worker));
+		} finally {
+			this.fetchingThumbs = false;
+		}
+	}
+
+	private forgetThumb(id: string): void {
+		const url = this.thumbs.get(id);
+		if (url) URL.revokeObjectURL(url);
+		this.thumbs.delete(id);
+	}
+
 	private refresh(): void {
-		this.view = viewOf(this.base, this.outbox.map((e) => e.mutation), this.me);
-		this.pending = this.outbox.length;
+		const view = viewOf(this.base, this.outbox.map((e) => e.mutation), this.me);
+		for (const u of this.uploads) {
+			const list = view.get(u.listId);
+			if (!list?.items.some((it) => it.id === u.itemId) || list.photos.some((p) => p.id === u.id)) continue;
+			list.photos.push({ id: u.id, itemId: u.itemId, uploadedBy: this.me, width: u.width, height: u.height, createdAt: u.createdAt });
+		}
+		this.view = view;
+		this.unsent.clear();
+		for (const u of this.uploads) this.unsent.add(u.id);
+		this.pending = this.outbox.length + this.uploads.length;
 	}
 
 	private watch(): void {

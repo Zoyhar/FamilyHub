@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"testing/fstest"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
+	"github.com/Zoyhar/FamilyHub/server/internal/media"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 )
 
@@ -29,10 +32,15 @@ func newTestServer(t *testing.T, authn auth.Authenticator) *httptest.Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	m, err := media.Open(filepath.Join(t.TempDir(), "media"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(New(Options{
 		Version:       "test",
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store:         s,
+		Media:         m,
 		Authenticator: authn,
 		WebUI:         fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}},
 	}))
@@ -246,5 +254,99 @@ func TestSyncEndpoint(t *testing.T) {
 	tooMany := `{"known":[],"mutations":[` + strings.TrimSuffix(strings.Repeat(`{"id":"x","type":"deleteList","targetId":"y"},`, 501), ",") + `]}`
 	if status, res := do(t, http.MethodPost, sync, tooMany, nil); status != http.StatusBadRequest {
 		t.Fatalf("oversized batch: status %d body %v", status, res)
+	}
+}
+
+func photoForm(t *testing.T, fields map[string]string, photo, thumb []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = w.WriteField(k, v)
+	}
+	for name, data := range map[string][]byte{"photo": photo, "thumb": thumb} {
+		part, _ := w.CreateFormFile(name, name+".jpg")
+		_, _ = part.Write(data)
+	}
+	_ = w.Close()
+	return &buf, w.FormDataContentType()
+}
+
+func TestPhotoEndpoints(t *testing.T) {
+	srv := newTestServer(t, auth.Dev{Email: "alice@example.com"})
+	const (
+		item  = "0193f0c2-0000-7000-8000-0000000000b1"
+		photo = "0193f0c2-0000-7000-8000-0000000000c1"
+	)
+	body := `{"known":[],"mutations":[
+		{"id":"0193f0c2-0000-7000-8000-000000000001","type":"createList","targetId":"0193f0c2-0000-7000-8000-0000000000a1","kind":"shopping","title":"Courses"},
+		{"id":"0193f0c2-0000-7000-8000-000000000002","type":"createItem","targetId":"` + item + `","listId":"0193f0c2-0000-7000-8000-0000000000a1","text":"Lait","position":"a0"}
+	]}`
+	if status, res := do(t, http.MethodPost, srv.URL+"/api/v1/sync", body, nil); status != http.StatusOK {
+		t.Fatalf("sync: %d %v", status, res)
+	}
+
+	full := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, bytes.Repeat([]byte("f"), 1000)...)
+	thumb := []byte{0xFF, 0xD8, 0xFF, 0xE0, 't'}
+	fields := map[string]string{"itemId": item, "width": "1600", "height": "1200"}
+	upload := func(id string, fields map[string]string, full, thumb []byte) (int, map[string]any) {
+		t.Helper()
+		form, ct := photoForm(t, fields, full, thumb)
+		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/photos/"+id, form)
+		req.Header.Set("Content-Type", ct)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+
+	for range 2 { // the second upload is a replay
+		status, res := upload(photo, fields, full, thumb)
+		if status != http.StatusOK || res["id"] != photo || res["width"] != float64(1600) {
+			t.Fatalf("upload: %d %v", status, res)
+		}
+	}
+
+	res, err := http.Get(srv.URL + "/api/v1/photos/" + photo + "?size=thumb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !bytes.Equal(got, thumb) || res.Header.Get("Content-Type") != "image/jpeg" ||
+		!strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("thumb: %d %q %v", res.StatusCode, got, res.Header)
+	}
+
+	status, snap := do(t, http.MethodPost, srv.URL+"/api/v1/sync", `{"known":[],"mutations":[]}`, nil)
+	photos := snap["lists"].([]any)[0].(map[string]any)["photos"].([]any)
+	if status != http.StatusOK || len(photos) != 1 {
+		t.Fatalf("snapshot photos: %v", photos)
+	}
+
+	cases := []struct {
+		name        string
+		id          string
+		fields      map[string]string
+		full, thumb []byte
+		want        int
+	}{
+		{"not a JPEG", "0193f0c2-0000-7000-8000-0000000000c2", fields, []byte("GIF89a"), thumb, http.StatusBadRequest},
+		{"too wide", "0193f0c2-0000-7000-8000-0000000000c3", map[string]string{"itemId": item, "width": "4000", "height": "10"}, full, thumb, http.StatusBadRequest},
+		{"unknown item", "0193f0c2-0000-7000-8000-0000000000c4", map[string]string{"itemId": "0193f0c2-0000-7000-8000-0000000000ee", "width": "10", "height": "10"}, full, thumb, http.StatusNotFound},
+		{"photo over 4 MB", "0193f0c2-0000-7000-8000-0000000000c5", fields, append(full, make([]byte, 4<<20)...), thumb, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		if status, res := upload(c.id, c.fields, c.full, c.thumb); status != c.want {
+			t.Errorf("%s: status %d, want %d (%v)", c.name, status, c.want, res)
+		}
+	}
+
+	if res, err := http.Get(srv.URL + "/api/v1/photos/0193f0c2-0000-7000-8000-0000000000c2"); err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("rejected upload is readable: %v %v", res.StatusCode, err)
 	}
 }

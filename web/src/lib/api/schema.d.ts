@@ -376,6 +376,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos/{photoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getPhoto"];
+        /** Add a photo to a list item. The id is client-generated; sending it again is a no-op. */
+        put: operations["uploadPhoto"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -546,11 +565,16 @@ export interface components {
             /** @description Client-generated UUID; makes replays idempotent. */
             id: string;
             /** @enum {string} */
-            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem";
-            /** @description The list (createList, updateList, deleteList) or item (all others) id; client-generated on create. */
+            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem" | "addComment" | "editComment" | "deleteComment" | "deletePhoto";
+            /**
+             * @description The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
+             *     photo (deletePhoto) or item (all others) id; client-generated on create.
+             */
             targetId: string;
             /** @description createItem only. */
             listId?: string;
+            /** @description addComment only. */
+            itemId?: string;
             kind?: components["schemas"]["ListKind"];
             title?: string;
             audience?: components["schemas"]["Audience"];
@@ -609,6 +633,45 @@ export interface components {
             items: components["schemas"]["ListItem"][];
             /** @description Always empty for the recipient of a gift list. */
             reservations: components["schemas"]["Reservation"][];
+            /** @description On a gift list, the recipient only gets their own. */
+            comments: components["schemas"]["Comment"][];
+            /** @description On a gift list, the recipient only gets their own. */
+            photos: components["schemas"]["Photo"][];
+        };
+        Comment: {
+            id: string;
+            itemId: string;
+            authorId: string;
+            text: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+        };
+        Photo: {
+            id: string;
+            itemId: string;
+            uploadedBy: string;
+            width: number;
+            height: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description Both images are JPEG, resized and stripped of metadata by the client. */
+        PhotoUpload: {
+            itemId: string;
+            width: number;
+            height: number;
+            /**
+             * Format: binary
+             * @description At most 2048 px on the long side, 4 MB.
+             */
+            photo: string;
+            /**
+             * Format: binary
+             * @description At most 480 px on the long side, 300 KB.
+             */
+            thumb: string;
         };
         SyncResponse: {
             lists: components["schemas"]["ListSnapshot"][];
@@ -668,6 +731,7 @@ export interface components {
         UserId: string;
         GroupId: string;
         PersonId: string;
+        PhotoId: string;
         InvitationId: string;
     };
     requestBodies: never;
@@ -1386,6 +1450,61 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    getPhoto: {
+        parameters: {
+            query?: {
+                size?: "full" | "thumb";
+            };
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JPEG image. Photos never change, so it may be cached privately. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    uploadPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photoId: components["parameters"]["PhotoId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["PhotoUpload"];
+            };
+        };
+        responses: {
+            /** @description The stored photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Photo"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
 }

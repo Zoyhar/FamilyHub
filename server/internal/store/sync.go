@@ -29,6 +29,7 @@ type Mutation struct {
 	TargetID string
 
 	ListID      string
+	ItemID      string
 	Kind        string
 	RecipientID string
 	Title       *string
@@ -218,6 +219,14 @@ func (s *Store) applyMutation(ctx context.Context, tx *sql.Tx, actor string, m M
 		return s.reserveItem(ctx, tx, actor, m.TargetID)
 	case MutationUnreserveItem:
 		return s.unreserveItem(ctx, tx, actor, m.TargetID)
+	case MutationAddComment:
+		return s.addComment(ctx, tx, actor, m)
+	case MutationEditComment:
+		return s.editComment(ctx, tx, actor, m)
+	case MutationDeleteComment:
+		return s.deleteFeedback(ctx, tx, actor, commentTargetSQL, "comments", m.TargetID)
+	case MutationDeletePhoto:
+		return s.deleteFeedback(ctx, tx, actor, photoTargetSQL, "photos", m.TargetID)
 	}
 	return invalid("unknown mutation type")
 }

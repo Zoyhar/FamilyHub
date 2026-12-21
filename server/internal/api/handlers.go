@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Zoyhar/FamilyHub/server/internal/media"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
 )
 
@@ -33,13 +34,14 @@ func actor(ctx context.Context) (string, error) {
 // by the strict handler's response error handler (see server.New).
 type Server struct {
 	store   *store.Store
+	media   *media.Dir
 	version string
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(s *store.Store, version string) *Server {
-	return &Server{store: s, version: version}
+func NewServer(s *store.Store, m *media.Dir, version string) *Server {
+	return &Server{store: s, media: m, version: version}
 }
 
 func (s *Server) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {
