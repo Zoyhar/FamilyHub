@@ -33,6 +33,14 @@ func fromAudience(in Audience) []store.Principal {
 
 func toProfileUpdate(b ProfileUpdate) store.ProfileUpdate {
 	upd := store.ProfileUpdate{DisplayName: b.DisplayName}
+	if b.Theme != nil {
+		v := string(*b.Theme)
+		upd.Theme = &v
+	}
+	if b.Accent != nil {
+		v := string(*b.Accent)
+		upd.Accent = &v
+	}
 	if b.Locale.IsSpecified() {
 		upd.SetLocale = true
 		if !b.Locale.IsNull() {
@@ -64,6 +72,8 @@ func toMe(m store.Me) Me {
 		Email:             m.Email,
 		DisplayName:       m.DisplayName,
 		Locale:            locale,
+		Theme:             Theme(m.Theme),
+		Accent:            Accent(m.Accent),
 		Birthdate:         nullableString(m.Birthdate),
 		BirthdateAudience: toAudience(m.BirthdateAudience),
 		CreatedAt:         m.CreatedAt,

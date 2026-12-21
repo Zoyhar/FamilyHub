@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.5.0
+  version: 0.6.0
   license:
     name: MIT
 servers:
@@ -706,7 +706,7 @@ components:
 
     Me:
       type: object
-      required: [id, email, displayName, locale, birthdate, birthdateAudience, createdAt]
+      required: [id, email, displayName, locale, theme, accent, birthdate, birthdateAudience, createdAt]
       properties:
         id:
           type: string
@@ -720,6 +720,10 @@ components:
           enum: [fr, en]
           nullable: true
           description: Preferred UI language; null means "follow the device".
+        theme:
+          $ref: "#/components/schemas/Theme"
+        accent:
+          $ref: "#/components/schemas/Accent"
         birthdate:
           type: string
           nullable: true
@@ -742,12 +746,26 @@ components:
           type: string
           enum: [fr, en]
           nullable: true
+        theme:
+          $ref: "#/components/schemas/Theme"
+        accent:
+          $ref: "#/components/schemas/Accent"
         birthdate:
           type: string
           nullable: true
           description: YYYY-MM-DD.
         birthdateAudience:
           $ref: "#/components/schemas/Audience"
+
+    Theme:
+      type: string
+      enum: [system, light, dark]
+      description: Light or dark appearance; system follows the device.
+
+    Accent:
+      type: string
+      enum: [terracotta, blue, teal, green, purple, pink, amber, slate]
+      description: The app's main colour.
 
     PersonSummary:
       type: object

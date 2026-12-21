@@ -437,6 +437,8 @@ export interface components {
              * @enum {string|null}
              */
             locale: "fr" | "en" | null;
+            theme: components["schemas"]["Theme"];
+            accent: components["schemas"]["Accent"];
             /** @description YYYY-MM-DD. */
             birthdate: string | null;
             birthdateAudience: components["schemas"]["Audience"];
@@ -448,10 +450,22 @@ export interface components {
             displayName?: string;
             /** @enum {string|null} */
             locale?: "fr" | "en" | null;
+            theme?: components["schemas"]["Theme"];
+            accent?: components["schemas"]["Accent"];
             /** @description YYYY-MM-DD. */
             birthdate?: string | null;
             birthdateAudience?: components["schemas"]["Audience"];
         };
+        /**
+         * @description Light or dark appearance; system follows the device.
+         * @enum {string}
+         */
+        Theme: "system" | "light" | "dark";
+        /**
+         * @description The app's main colour.
+         * @enum {string}
+         */
+        Accent: "terracotta" | "blue" | "teal" | "green" | "purple" | "pink" | "amber" | "slate";
         PersonSummary: {
             id: string;
             displayName: string;
