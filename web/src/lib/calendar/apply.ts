@@ -1,5 +1,6 @@
 import type { components } from '../api/schema';
 import type { Mutation } from '../lists/apply';
+import { defaultAlarms } from './alarms';
 import type { CalendarEvent } from './occurrences';
 
 export type CalendarSnapshot = components['schemas']['Calendar'];
@@ -22,7 +23,8 @@ export function cloneCalendarData(d: CalendarData): CalendarData {
 					participants: [...e.participants],
 					audience: [...e.audience],
 					comments: e.comments.map((c) => ({ ...c })),
-					photos: e.photos.map((p) => ({ ...p }))
+					photos: e.photos.map((p) => ({ ...p })),
+					alarms: [...e.alarms]
 				}
 			])
 		)
@@ -102,7 +104,8 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 				canDelete: true,
 				canShare: !series,
 				comments: [],
-				photos: []
+				photos: [],
+				alarms: [...((series ?? (m.continuesEvent ? d.events.get(m.continuesEvent) : undefined))?.alarms ?? m.alarms ?? [])]
 			});
 			return true;
 		}
@@ -116,7 +119,11 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 			else if (m.clearPlace) delete e.place;
 			if (m.start !== undefined) e.start = m.start;
 			if (m.end !== undefined) e.end = m.end;
-			if (m.allDay !== undefined) e.allDay = m.allDay;
+			if (m.allDay !== undefined) {
+				// The server resets alarms too: "9:00 on the day" makes no sense for a timed event.
+				if (m.allDay !== e.allDay && !e.recurrenceOf && e.alarms.length > 0) e.alarms = defaultAlarms(m.allDay);
+				e.allDay = m.allDay;
+			}
 			if (m.timeZone !== undefined) e.timeZone = m.timeZone;
 			if (m.rrule !== undefined && !e.recurrenceOf) e.rrule = m.rrule;
 			if (m.participants !== undefined) e.participants = m.participants;
@@ -127,6 +134,12 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 				for (const o of d.events.values()) if (o.recurrenceOf === e.id) o.calendarId = m.calendarId;
 			}
 			e.updatedAt = now.toISOString();
+			return true;
+		}
+		case 'setAlarms': {
+			const e = d.events.get(m.targetId);
+			const series = e?.recurrenceOf ?? e?.id;
+			for (const x of d.events.values()) if (series && (x.id === series || x.recurrenceOf === series)) x.alarms = [...(m.alarms ?? [])];
 			return true;
 		}
 		case 'deleteEvent':

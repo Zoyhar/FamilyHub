@@ -98,6 +98,12 @@ func (r Rule) Occurs(wall time.Time) bool {
 	return len(r.r.Between(t, t, true)) > 0
 }
 
+// After returns the first occurrence starting at or after wall, or false when there is none.
+func (r Rule) After(wall time.Time) (time.Time, bool) {
+	t := r.r.After(wall.UTC(), true)
+	return t, !t.IsZero()
+}
+
 // Between returns the occurrence starts within [from, to], as wall-clock values.
 func (r Rule) Between(from, to time.Time) []time.Time {
 	return r.r.Between(from.UTC(), to.UTC(), true)

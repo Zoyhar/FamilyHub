@@ -46,7 +46,8 @@ export function birthdayEvents(people: Birthday[], fromYear: number, toYear: num
 				canDelete: false,
 				canShare: false,
 				comments: [],
-				photos: []
+				photos: [],
+				alarms: []
 			});
 		}
 	}

@@ -74,6 +74,8 @@ type Event struct {
 	Place          *Place
 	Comments       []Comment
 	Photos         []Photo
+	// Alarms are the viewer's own, on the event or its series.
+	Alarms []int
 }
 
 // Place is where an event happens, as found by the address search.
@@ -441,8 +443,29 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		recurrenceOf, recurrenceID, custom, actor, v, now, now); err != nil {
 		return err
 	}
+	// Who took part before: only the others are told they were added.
+	before := m.ContinuesEvent
+	if recurrenceOf.Valid {
+		before = recurrenceOf.String
+	}
+	if m.ContinuesEvent != "" {
+		if err := s.continueAlarms(ctx, tx, actor, m.ContinuesEvent, m.TargetID); err != nil {
+			return err
+		}
+	} else if m.Alarms != nil && !recurrenceOf.Valid {
+		if err := s.writeAlarms(ctx, tx, actor, m.TargetID, *m.Alarms); err != nil {
+			return err
+		}
+	}
 	if m.Participants != nil {
+		previous, err := participantsOf(ctx, tx, before)
+		if err != nil {
+			return err
+		}
 		if err := s.setParticipants(ctx, tx, actor, m.TargetID, *m.Participants); err != nil {
+			return err
+		}
+		if err := s.queueAdded(ctx, tx, actor, m.TargetID, previous); err != nil {
 			return err
 		}
 	}
@@ -572,7 +595,19 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		}
 	}
 	if m.Participants != nil {
+		previous, err := participantsOf(ctx, tx, e.id)
+		if err != nil {
+			return err
+		}
 		if err := s.setParticipants(ctx, tx, actor, e.id, *m.Participants); err != nil {
+			return err
+		}
+		if err := s.queueAdded(ctx, tx, actor, e.id, previous); err != nil {
+			return err
+		}
+	}
+	if t.allDay != e.allDay && !e.isOverride {
+		if err := s.convertAlarms(ctx, tx, e.id, t.allDay); err != nil {
 			return err
 		}
 	}
@@ -933,6 +968,13 @@ func calendarSnapshot(ctx context.Context, tx *sql.Tx, viewer, calendarID string
 			if e.Comments, e.Photos, err = eventFeedback(ctx, tx, e.ID); err != nil {
 				return Calendar{}, err
 			}
+		}
+		series := e.ID
+		if e.RecurrenceOf != nil {
+			series = *e.RecurrenceOf
+		}
+		if e.Alarms, err = alarmsOf(ctx, tx, viewer, series); err != nil {
+			return Calendar{}, err
 		}
 		e.Audience = []Principal{}
 		if e.CanShare && e.CustomAudience {

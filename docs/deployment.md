@@ -80,6 +80,17 @@ Getting a Google key:
 
 Suggestions use Google's autocomplete sessions: typing and then picking one suggestion is billed as a single *Place Details Essentials* request. Should Google refuse (quota reached, key revoked), typing keeps working and the place is saved as typed.
 
+## 7. Notifications
+
+Nothing to configure: the server creates its own key at the first start and keeps it in the database. Each person turns notifications on under *Settings → Notifications*, on every device they want to be reached on.
+
+- **iPhone and iPad** (iOS 16.4 or later): add FamilyHub to the Home Screen first and open it from there; Safari tabs can't receive notifications.
+- **Outgoing HTTPS** must be allowed from the container: messages go through the browser maker's push service (Google, Apple, Mozilla, Microsoft). They are end-to-end encrypted, so those services can't read them.
+- **Restoring a backup** keeps the key. Starting with an empty database creates a new one, and everyone has to turn notifications on again.
+- An alarm missed while the server was off still rings if it is at most 15 minutes late.
+
+Use *Send a test* in the settings to check a device. The server log says `notification not delivered` with the push service's reason when one is refused.
+
 ## Updating
 
 ```sh

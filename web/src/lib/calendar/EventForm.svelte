@@ -4,6 +4,8 @@
 	import { session } from '#lib/session.svelte.js';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
+	import AlarmPicker from './AlarmPicker.svelte';
+	import { defaultAlarms } from './alarms.js';
 	import LocationField from './LocationField.svelte';
 	import type { CalendarMeta } from './apply.js';
 	import { weekdayName } from './format.js';
@@ -16,6 +18,7 @@
 		calendars,
 		canShare,
 		repeats,
+		alarms = false,
 		submitLabel,
 		onsubmit,
 		oncancel
@@ -24,6 +27,8 @@
 		calendars: CalendarMeta[];
 		canShare: boolean;
 		repeats: boolean;
+		/** Asks for the user's own alarms: only for a new event. */
+		alarms?: boolean;
 		submitLabel: string;
 		onsubmit: () => void;
 		oncancel: () => void;
@@ -76,7 +81,7 @@
 	{/if}
 
 	<label class="switch">
-		<input type="checkbox" bind:checked={values.allDay} />
+		<input type="checkbox" bind:checked={values.allDay} onchange={() => values.alarms.length > 0 && (values.alarms = defaultAlarms(values.allDay))} />
 		{t('calendar.event.allDay')}
 	</label>
 
@@ -177,6 +182,13 @@
 		{t('calendar.event.notes')}
 		<textarea bind:value={values.notes} rows="3" maxlength="5000"></textarea>
 	</label>
+
+	{#if alarms}
+		<div class="field">
+			{t('alarm.title')}
+			<AlarmPicker value={values.alarms} allDay={values.allDay} onchange={(v) => (values.alarms = v)} />
+		</div>
+	{/if}
 
 	<div class="field">
 		{t('calendar.event.visibility')}

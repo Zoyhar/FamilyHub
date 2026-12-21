@@ -31,7 +31,8 @@
 	async function create() {
 		if (!values) return;
 		const id = crypto.randomUUID();
-		await listSync.mutate({ type: 'createEvent', targetId: id, ...allFields($state.snapshot(values), deviceZone()) });
+		const v = $state.snapshot(values);
+		await listSync.mutate({ type: 'createEvent', targetId: id, ...allFields(v, deviceZone()), alarms: v.alarms });
 		await goto(`/calendar/event/${id}`, { replace: true });
 	}
 </script>
@@ -45,6 +46,7 @@
 		calendars={choices}
 		canShare={true}
 		repeats={true}
+		alarms={true}
 		submitLabel={t('calendar.event.add')}
 		onsubmit={create}
 		oncancel={() => history.back()}

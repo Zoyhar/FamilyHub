@@ -22,6 +22,8 @@ server/
   internal/store            SQLite: migrations, queries AND permission rules; domain errors
   internal/api              generated server (api.gen.go), handlers.go, convert.go (store ↔ API types)
   internal/server           HTTP assembly: middleware, sign-in gate, error → status mapping
+  internal/webpush          Web Push encryption and VAPID, standard library only
+  internal/notify           scheduler loop, sends what `store` queues; FR/EN texts of notifications (text.go)
   internal/webui            serves the embedded SPA (dist/ is filled by `make web`)
   internal/id               UUIDv7
 web/src/
@@ -47,6 +49,7 @@ New features follow this layout: SQL and permission rules in `store`, thin handl
 - Errors: wrap with `fmt.Errorf("doing x: %w", err)` where context helps, at least at package boundaries. Inspect with `errors.Is`/`errors.As`. Never ignore an error without a comment saying why it's safe.
 - Domain errors come from `store`: `ErrNotFound`, `ErrForbidden`, `ErrNotInvited`, `*ConflictError` (stable `Code` such as `last_admin`), `*InvalidError`. Handlers just return them; `server.writeDomainError` maps them to 404/403/409/400. Keep error codes stable: the web app translates them.
 - **Permissions live in `store`, only on the server.** Objects someone may not see return `ErrNotFound`, not `ErrForbidden`, so nothing leaks. Visibility of shared things goes through the audience model (`audience_entries`, `canSee`, `setAudience`); reuse it for lists and calendar.
+- **Notifications** are queued by `store` (`notifications.go`) and described only when sent, so nobody is told about something they can no longer see. Never log endpoints: they are secret addresses.
 - **SQLite runs with a single connection.** Inside `s.inTx(...)`, use only the `tx`: touching `s.db` there deadlocks.
 - Lists in responses are never null: convert with `orEmpty` or `make` (`convert_test.go` checks it).
 - Migrations are numbered files in `server/internal/store/migrations`. Never edit one that has been merged; add a new one.

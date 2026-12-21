@@ -376,6 +376,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the current user is notified about, and when. */
+        get: operations["getNotificationSettings"];
+        put: operations["updateNotificationSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/push/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's public key, which browsers need to subscribe to its notifications. */
+        get: operations["getPushKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/push/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends the current user's notifications to this device too. Repeating it is harmless. */
+        post: operations["savePushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/push/subscriptions/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops notifications on the device with this endpoint. */
+        post: operations["removePushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/push/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test notification to all of the current user's devices. */
+        post: operations["testPush"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/places/suggestions": {
         parameters: {
             query?: never;
@@ -613,11 +698,11 @@ export interface components {
             /** @description Client-generated UUID; makes replays idempotent. */
             id: string;
             /** @enum {string} */
-            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem" | "addComment" | "editComment" | "deleteComment" | "deletePhoto" | "createCalendar" | "updateCalendar" | "deleteCalendar" | "createEvent" | "updateEvent" | "deleteEvent" | "excludeOccurrence";
+            type: "createList" | "updateList" | "deleteList" | "createItem" | "updateItem" | "deleteItem" | "reserveItem" | "unreserveItem" | "addComment" | "editComment" | "deleteComment" | "deletePhoto" | "createCalendar" | "updateCalendar" | "deleteCalendar" | "createEvent" | "updateEvent" | "deleteEvent" | "excludeOccurrence" | "setAlarms";
             /**
              * @description The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
              *     photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
-             *     event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+             *     event (createEvent, updateEvent, deleteEvent, excludeOccurrence, setAlarms) or item (all others) id;
              *     client-generated on create.
              */
             targetId: string;
@@ -647,6 +732,12 @@ export interface components {
             rrule?: string | null;
             /** @description The people an event is for (user ids, child profiles included). */
             participants?: string[];
+            alarms?: components["schemas"]["Alarms"];
+            /**
+             * @description createEvent of the second half of a split series: the series it continues. Everyone's alarms are
+             *     copied from it, and people who already took part aren't told they were added.
+             */
+            continuesEvent?: string;
             /** @description Events only. False uses the calendar's audience; true uses `audience` (creator only). */
             customAudience?: boolean;
             /** @description createEvent of a changed single occurrence; the series it belongs to. */
@@ -808,9 +899,30 @@ export interface components {
             /** @description May change who sees it or move it to another calendar. */
             canShare: boolean;
             place?: components["schemas"]["Place"];
+            alarms: components["schemas"]["Alarms"];
             /** @description Comments on this event, or on any occurrence of this series (see recurrenceId). */
             comments: components["schemas"]["EventComment"][];
             photos: components["schemas"]["EventPhoto"][];
+        };
+        /**
+         * @description The current user's own alarms, in minutes before the event starts. An all-day event starts at midnight:
+         *     360 is the evening before at 18:00, and -540 the day itself at 9:00. Alarms of a repeating event
+         *     apply to all its occurrences.
+         */
+        Alarms: number[];
+        NotificationSettings: {
+            /** @description When someone adds the user, or a child they look after, to an event. */
+            added: boolean;
+            /** @description "HH:MM" in the user's time zone; null, like quietTo, for no quiet hours. Alarms ignore them. */
+            quietFrom: string | null;
+            quietTo: string | null;
+        };
+        PushSubscription: {
+            endpoint: string;
+            p256dh: string;
+            auth: string;
+            /** @description The device's IANA zone; the latest one given sets the user's. */
+            timeZone: string;
         };
         /** @description A located address; `location` holds the name shown for it. */
         Place: {
@@ -1664,6 +1776,143 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    getNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings, defaults included. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+        };
+    };
+    updateNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettings"];
+            };
+        };
+        responses: {
+            /** @description The saved settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getPushKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        publicKey: string;
+                    };
+                };
+            };
+        };
+    };
+    savePushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscription"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    removePushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    endpoint: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Removed, or never existed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    testPush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many devices accepted it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        devices: number;
+                    };
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
         };
     };
     suggestPlaces: {

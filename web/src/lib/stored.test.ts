@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
  * A new optional field needs neither. Then copy the received values below.
  */
 const RECORDED = {
-	localDb: { version: 4, shape: 'b88e46af3f5f' },
+	localDb: { version: 5, shape: 'b580b35651ee' },
 	answers: { version: 1, shape: '27d96c274c4a' }
 };
 

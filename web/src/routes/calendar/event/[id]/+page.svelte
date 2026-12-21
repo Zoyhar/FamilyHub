@@ -8,6 +8,9 @@
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import { session } from '#lib/session.svelte.js';
+	import AlarmPicker from '#lib/calendar/AlarmPicker.svelte';
+	import { alarmLabel, defaultAlarms } from '#lib/calendar/alarms.js';
+	import PushPrompt from '#lib/components/PushPrompt.svelte';
 	import Feedback from '#lib/lists/Feedback.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import ScopeChoice, { type Scope } from '#lib/calendar/ScopeChoice.svelte';
@@ -31,6 +34,9 @@
 	const feedbackOf = $derived(repeating ? series : event);
 	const photos = $derived(feedbackOf?.photos.filter((p) => p.recurrenceId === recurrenceId) ?? []);
 	const comments = $derived(feedbackOf?.comments.filter((c) => c.recurrenceId === recurrenceId) ?? []);
+
+	let choosingAlarms = $state(false);
+	const setAlarms = (alarms: number[]) => event && listSync.mutate({ type: 'setAlarms', targetId: event.id, alarms });
 
 	let asking = $state(false);
 
@@ -111,6 +117,22 @@
 			<p class="notes">{event.notes}</p>
 		</section>
 	{/if}
+	<section class="section">
+		<h2>{t('alarm.title')}</h2>
+		{#if choosingAlarms}
+			<AlarmPicker value={event.alarms} allDay={(series ?? event).allDay} onchange={setAlarms} />
+			<div class="actions"><button class="button secondary small" onclick={() => (choosingAlarms = false)}>{t('alarm.done')}</button></div>
+		{:else if event.alarms.length > 0}
+			<p>{[...event.alarms].sort((a, b) => a - b).map((m) => alarmLabel(m, (series ?? event).allDay)).join(' · ')}</p>
+			<div class="actions"><button class="button secondary small" onclick={() => (choosingAlarms = true)}>{t('alarm.change')}</button></div>
+		{:else}
+			<div class="actions">
+				<button class="button small" onclick={() => (setAlarms(defaultAlarms((series ?? event).allDay)), (choosingAlarms = true))}>{t('alarm.remindMe')}</button>
+			</div>
+		{/if}
+		{#if repeating}<p class="hint">{t('alarm.series')}</p>{/if}
+		{#if event.alarms.length > 0}<PushPrompt />{/if}
+	</section>
 	<p class="hint">{t('calendar.addedBy', { name: people.nameOf(event.createdBy) || '?' })}</p>
 
 	{#if asking}

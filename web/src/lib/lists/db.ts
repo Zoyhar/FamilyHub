@@ -47,6 +47,10 @@ class LocalDatabase extends Dexie {
 		this.version(4)
 			.stores({ calendars: 'id', events: 'id, calendarId' })
 			.upgrade((tx) => Promise.all([tx.table('calendars').clear(), tx.table('events').clear()]));
+		// The same for the user's own alarms.
+		this.version(5)
+			.stores({ calendars: 'id', events: 'id, calendarId' })
+			.upgrade((tx) => Promise.all([tx.table('calendars').clear(), tx.table('events').clear()]));
 	}
 }
 

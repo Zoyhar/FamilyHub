@@ -196,12 +196,13 @@ async function plantDatabase(page: Page, version: number, rows: Record<string, u
 
 const oldList = { id: 'l-old', kind: 'todo', title: 'Old list', version: 1 };
 const oldEvent = { id: 'e-old', calendarId: 'c-old', title: 'Old event', start: '2027-01-04T10:00', end: '2027-01-04T11:00' };
-const current = 4;
+const current = 5;
 
 for (const [name, version, rows] of [
 	['the first version', 1, { lists: [oldList] }],
 	['before calendars', 2, { lists: [oldList] }],
 	['before comments on events', 3, { calendars: [{ id: 'c-old', name: 'Old', version: 1 }], events: [oldEvent] }],
+	['before alarms', 4, { calendars: [{ id: 'c-old', name: 'Old', version: 1 }], events: [{ ...oldEvent, comments: [], photos: [] }] }],
 	['the current version, damaged', current, { lists: [oldList], calendars: [{ id: 'c-old' }], events: [oldEvent] }]
 ] as const) {
 	test(`local data from ${name} doesn't blank the app and keeps unsent changes`, async ({ browser }) => {

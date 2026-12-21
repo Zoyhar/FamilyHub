@@ -4,6 +4,7 @@
 	import { session } from '#lib/session.svelte.js';
 	import type { Principal } from '#lib/api/client.js';
 	import { messageFor } from '#lib/errors.js';
+	import NotificationSettings from '#lib/components/NotificationSettings.svelte';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
 	import { ACCENTS, applyAppearance, SWATCHES, THEMES, type Accent, type Theme } from '#lib/appearance.js';
 
@@ -133,6 +134,8 @@
 		{#if appearanceFailed}<p class="note" role="status">{t('status.error')}</p>{/if}
 	</section>
 {/if}
+
+{#if session.me}<NotificationSettings />{/if}
 
 <section class="card">
 	<h2>{t('settings.language')}</h2>

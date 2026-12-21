@@ -1,5 +1,6 @@
 import type { Place, Principal } from '../api/client';
 import type { Mutation } from '../lists/apply';
+import { defaultAlarms } from './alarms';
 import type { CalendarEvent } from './occurrences';
 import { defaultRepeat, fromRule, toRule, type Repeat } from './rules';
 import { addMinutes, isWall, minutesBetween } from './time';
@@ -20,6 +21,8 @@ export interface EventValues {
 	notes: string;
 	customAudience: boolean;
 	audience: Principal[];
+	/** The user's own, asked when creating an event; later they are set on its page. */
+	alarms: number[];
 }
 
 export function newValues(calendarId: string, date: string, me: string): EventValues {
@@ -37,7 +40,8 @@ export function newValues(calendarId: string, date: string, me: string): EventVa
 		place: null,
 		notes: '',
 		customAudience: false,
-		audience: []
+		audience: [],
+		alarms: defaultAlarms(false)
 	};
 }
 
@@ -57,7 +61,8 @@ export function valuesOf(e: CalendarEvent, startWall = e.start, endWall = e.end,
 		place: e.place ? { ...e.place } : null,
 		notes: e.notes,
 		customAudience: e.customAudience,
-		audience: [...e.audience]
+		audience: [...e.audience],
+		alarms: [...e.alarms]
 	};
 }
 

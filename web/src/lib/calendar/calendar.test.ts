@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCalendarMutation, type CalendarData } from './apply';
+import { alarmChoices, alarmLabel } from './alarms';
 import { birthdayEvents } from './birthdays';
 import { allFields, changedFields, isValid, newValues, shiftEnd, valuesOf } from './form';
 import { describeRule, mapsUrl } from './format';
@@ -33,6 +34,7 @@ function event(over: Partial<CalendarEvent>): CalendarEvent {
 		canShare: true,
 		comments: [],
 		photos: [],
+		alarms: [],
 		...over
 	};
 }
@@ -149,6 +151,17 @@ describe('optimistic calendar changes', () => {
 		expect(d.events.get('e')!.comments).toEqual([]);
 	});
 
+	it('keeps alarms with the series, its changed occurrences and its second half', () => {
+		const d = data();
+		applyCalendarMutation(d, m('createEvent', 'o', { recurrenceOf: 'e', recurrenceId: '2027-03-23T18:30', title: 'Moved', start: '2027-03-24T10:00', end: '2027-03-24T11:00' }), 'me');
+		applyCalendarMutation(d, m('setAlarms', 'o', { alarms: [30] }), 'me');
+		expect([d.events.get('e')!.alarms, d.events.get('o')!.alarms]).toEqual([[30], [30]]);
+		applyCalendarMutation(d, m('createEvent', 'n', { calendarId: 'c', continuesEvent: 'e', title: 'Judo', start: '2027-03-30T17:00', end: '2027-03-30T18:00' }), 'me');
+		expect(d.events.get('n')!.alarms).toEqual([30]);
+		applyCalendarMutation(d, m('updateEvent', 'e', { allDay: true, start: '2027-03-16', end: '2027-03-16' }), 'me');
+		expect(d.events.get('e')!.alarms).toEqual([360]);
+	});
+
 	it('deletes a calendar with its events', () => {
 		const d = data();
 		applyCalendarMutation(d, m('deleteCalendar', 'c'), 'me');
@@ -251,4 +264,23 @@ describe('values nobody planned for', () => {
 		'describes the rule %j without failing',
 		(rule) => expect(typeof describeRule(rule, '2027-03-16T18:30')).toBe('string')
 	);
+});
+
+describe('alarms', () => {
+	it.each([
+		[0, false, 'When it starts'],
+		[10, false, '10 minutes before'],
+		[90, false, '90 minutes before'],
+		[120, false, '2 hours before'],
+		[1440, false, '1 day before'],
+		[10080, false, '1 week before'],
+		[-540, true, 'On the day at 09:00'],
+		[0, true, 'On the day at 00:00'],
+		[360, true, 'The day before at 18:00'],
+		[2 * 1440 - 540, true, '2 days before at 09:00']
+	])('%i minutes, all-day %s: %s', (minutes, allDay, label) => expect(alarmLabel(minutes, allDay)).toBe(label));
+
+	it('offers what is already set next to the usual choices', () => {
+		expect(alarmChoices([45, 60], false)).toEqual([0, 10, 30, 45, 60, 120, 1440, 10080]);
+	});
 });

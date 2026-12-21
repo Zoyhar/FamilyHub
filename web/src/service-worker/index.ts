@@ -35,6 +35,62 @@ self.addEventListener('message', (event) => {
 	if (event.data === 'claim') event.waitUntil(self.clients.claim());
 });
 
+/** What the server sends; see server/internal/notify. */
+interface PushMessage {
+	title: string;
+	body: string;
+	url: string;
+	tag: string;
+	remind?: { label: string; done: string; eventId: string; minutes: number };
+}
+
+const ICONS = { icon: '/icons/icon-192.png', badge: '/icons/badge-96.png' };
+
+self.addEventListener('push', (event) => {
+	let message: PushMessage;
+	try {
+		message = event.data!.json() as PushMessage;
+	} catch {
+		// Browsers punish a push that shows nothing.
+		message = { title: 'FamilyHub', body: '', url: '/', tag: 'unknown' };
+	}
+	const { title, body, tag, remind } = message;
+	const options = { body, tag, ...ICONS, data: message, ...(remind ? { actions: [{ action: 'remind', title: remind.label }] } : {}) };
+	event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+	const message = event.notification.data as PushMessage;
+	event.notification.close();
+	event.waitUntil(event.action === 'remind' ? remindMe(message).catch(() => open(message.url)) : open(message.url));
+});
+
+async function open(url: string): Promise<void> {
+	const [page] = await self.clients.matchAll({ type: 'window' });
+	if (!page) {
+		await self.clients.openWindow(url);
+		return;
+	}
+	// The app moves there itself, without reloading.
+	await page.focus();
+	page.postMessage({ open: url });
+}
+
+/** Sets the alarm without opening the app; when that fails (offline, signed out), the event opens instead. */
+async function remindMe({ title, tag, remind }: PushMessage): Promise<void> {
+	const mutation = { id: crypto.randomUUID(), type: 'setAlarms', targetId: remind!.eventId, alarms: [remind!.minutes] };
+	const response = await fetch('/api/v1/sync', {
+		method: 'POST',
+		redirect: 'manual',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ known: [], calendars: [], mutations: [mutation] })
+	});
+	const { results } = (await response.json()) as { results?: { status: string }[] };
+	if (results?.[0]?.status !== 'applied') throw new Error('alarm not set');
+	for (const page of await self.clients.matchAll({ type: 'window' })) page.postMessage('sync');
+	await self.registration.showNotification(title, { body: remind!.done, tag, silent: true, ...ICONS, data: { url: `/calendar/event/${remind!.eventId}` } });
+}
+
 self.addEventListener('fetch', (event) => {
 	const request = event.request;
 	if (request.method !== 'GET') return;
