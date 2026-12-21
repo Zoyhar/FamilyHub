@@ -440,14 +440,14 @@ type ListSnapshot struct {
 	CanReserve bool `json:"canReserve"`
 
 	// Comments On a gift list, the recipient only gets their own.
-	Comments *[]Comment `json:"comments,omitempty"`
+	Comments []Comment  `json:"comments"`
 	Id       string     `json:"id"`
 	Items    []ListItem `json:"items"`
 	Kind     ListKind   `json:"kind"`
 	OwnerId  string     `json:"ownerId"`
 
 	// Photos On a gift list, the recipient only gets their own.
-	Photos      *[]Photo                  `json:"photos,omitempty"`
+	Photos      []Photo                   `json:"photos"`
 	RecipientId nullable.Nullable[string] `json:"recipientId"`
 
 	// Reservations Always empty for the recipient of a gift list.
