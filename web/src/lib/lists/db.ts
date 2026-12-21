@@ -43,6 +43,10 @@ class LocalDatabase extends Dexie {
 			.stores({ lists: 'id', outbox: '++seq', uploads: 'id', thumbs: 'id' })
 			.upgrade((tx) => tx.table('lists').clear());
 		this.version(3).stores({ calendars: 'id', events: 'id, calendarId' });
+		// Events stored before comments, photos and places existed lack those fields: fetch every calendar again.
+		this.version(4)
+			.stores({ calendars: 'id', events: 'id, calendarId' })
+			.upgrade((tx) => Promise.all([tx.table('calendars').clear(), tx.table('events').clear()]));
 	}
 }
 
