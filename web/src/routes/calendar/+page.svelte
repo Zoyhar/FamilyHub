@@ -4,7 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { dayHeading, monthTitle, weekdayName } from '#lib/calendar/format.js';
 	import { hiddenCalendars } from '#lib/calendar/hidden.svelte.js';
-	import { occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
+	import { nextOccurrenceAfter, occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
 	import { addDays, formatWall, parseWall, today, weekday } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
@@ -58,6 +58,14 @@
 
 	let agendaDays = $state(AGENDA_STEP);
 	const agenda = $derived(view === 'agenda' ? [...byDay(today(), agendaDays)].filter(([d]) => d >= today()) : []);
+	const nextLater = $derived(view === 'agenda' ? nextOccurrenceAfter(shown, midnight(addDays(today(), agendaDays))) : null);
+
+	/** Shows more days, reaching at least the next event however far it is. */
+	function showMore() {
+		if (!nextLater) return;
+		const days = Math.ceil((nextLater.getTime() - midnight(today()).getTime()) / 86_400_000) + 1;
+		agendaDays = Math.max(agendaDays + AGENDA_STEP, days + AGENDA_STEP);
+	}
 
 	// --- Month ----------------------------------------------------------------------------------
 
@@ -128,7 +136,7 @@
 	{/each}
 	{#if listSync.ready}
 		<div class="actions center">
-			<button class="button secondary small" onclick={() => (agendaDays += AGENDA_STEP)}>{t('calendar.showMore')}</button>
+			<button class="button secondary small" onclick={showMore} disabled={!nextLater}>{t('calendar.showMore')}</button>
 		</div>
 	{/if}
 {:else}

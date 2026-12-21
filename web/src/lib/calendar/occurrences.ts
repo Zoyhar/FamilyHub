@@ -98,3 +98,40 @@ export function occursAt(e: CalendarEvent, wall: string): boolean {
 	const t = toFloating(parseWall(wall));
 	return rule.between(t, t, true).length > 0;
 }
+
+/**
+ * Start of the first occurrence beginning at or after `from` (exceptions applied), or null when
+ * nothing is planned after it.
+ */
+export function nextOccurrenceAfter(events: Iterable<CalendarEvent>, from: Date): Date | null {
+	const all = [...events];
+	const changed = new Set(all.filter((e) => e.recurrenceOf).map((e) => `${e.recurrenceOf}|${e.recurrenceId}`));
+	let next: Date | null = null;
+	const consider = (d: Date) => {
+		if (d >= from && (!next || d < next)) next = d;
+	};
+	for (const e of all) {
+		const rule = e.recurrenceOf ? null : ruleOf(e);
+		if (!rule) {
+			consider(occurrence(e, e.start, 0, e.id, null).start);
+			continue;
+		}
+		// Floating times differ from instants by the zone offset: start a day early, then skip
+		// removed or changed occurrences (bounded, in case a rule's remaining dates are all removed).
+		const exdates = new Set(e.exdates);
+		let cursor = new Date(from.getTime() - DAY);
+		for (let i = 0; i < 500; i++) {
+			const d = rule.after(cursor, i === 0);
+			if (!d) break;
+			cursor = d;
+			const wall = formatWall(fromFloating(d), e.allDay);
+			if (exdates.has(wall) || changed.has(`${e.id}|${wall}`)) continue;
+			const start = occurrence(e, wall, 0, e.id, wall).start;
+			if (start >= from) {
+				consider(start);
+				break;
+			}
+		}
+	}
+	return next;
+}
