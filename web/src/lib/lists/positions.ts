@@ -17,12 +17,21 @@ function midpoint(a: string, b: string | null): string {
 	return DIGITS[digitA] + midpoint(a.slice(1), null);
 }
 
+/** The next key after a: counting on, rather than halving what is left, keeps the keys of a long-lived list short. */
+function next(a: string): string {
+	for (let i = a.length - 1; i >= 0; i--) {
+		const digit = DIGITS.indexOf(a[i]);
+		if (digit < DIGITS.length - 1) return a.slice(0, i) + DIGITS[digit + 1];
+	}
+	return a + midpoint('', null);
+}
+
 /**
  * A position between two neighbours (null = no neighbour on that side).
  * Equal or inverted neighbours, which concurrent edits can produce, fall back to "just after a".
  */
 export function positionBetween(a: string | null, b: string | null): string {
-	if (a !== null && b !== null && a >= b) return midpoint(a, null);
+	if (a !== null && (b === null || a >= b)) return next(a);
 	return midpoint(a ?? '', b);
 }
 

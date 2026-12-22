@@ -29,6 +29,16 @@ describe('positionBetween', () => {
 
 	it('recovers from equal neighbours left by concurrent edits', () => {
 		expect(positionBetween('V', 'V') > 'V').toBe(true);
+		// A shopping list used for years: always in order, and never longer than the server takes (1000).
+		for (const start of ['V', 'z'.repeat(64), `${'z'.repeat(63)}V`]) {
+			let last = start;
+			for (let i = 0; i < 10_000; i++) {
+				const k = positionBetween(last, null);
+				if (!(k > last) || k.endsWith('0')) throw new Error(`${k} after ${last}`);
+				last = k;
+			}
+			expect(last.length).toBeLessThan(600);
+		}
 	});
 
 	it('breaks ties by id, like the server', () => {

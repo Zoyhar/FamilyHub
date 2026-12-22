@@ -121,6 +121,8 @@
 	main {
 		padding: 0 var(--space);
 		display: grid;
+		/* Long words and wide rows shrink or wrap instead of widening the page. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space);
 	}
 </style>

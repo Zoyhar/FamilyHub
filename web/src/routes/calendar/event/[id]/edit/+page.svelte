@@ -80,7 +80,8 @@
 			// This and following: end the series just before, and start a new one here.
 			target = crypto.randomUUID();
 			const fields = allFields(v, series.timeZone);
-			if (series.customAudience) Object.assign(fields, { customAudience: true, audience: series.audience });
+			// Only its creator chooses who sees it: for anyone else, the new half stays as private.
+			if (series.customAudience && !setup.canShare) Object.assign(fields, { customAudience: true, audience: series.audience });
 			await listSync.mutate(
 				{ type: 'updateEvent', targetId: series.id, rrule: splitRule(series.rrule!, series.start, setup.at!).before },
 				{ type: 'createEvent', targetId: target, continuesEvent: series.id, ...fields }
@@ -99,10 +100,11 @@
 		calendars={choices}
 		canShare={setup.canShare}
 		repeats={setup.repeats}
+		zone={listSync.calendar.events.get(id)?.timeZone}
 		submitLabel={t('common.save')}
 		onsubmit={save}
 		oncancel={() => history.back()}
 	/>
-{:else if listSync.ready}
+{:else if listSync.settled}
 	<p class="error">{t('calendar.event.notFound')}</p>
 {/if}

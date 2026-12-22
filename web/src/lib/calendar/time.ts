@@ -22,7 +22,13 @@ export function parseWall(v: string): Wall {
 
 /** Whether v is a complete date, or date and time: a cleared input or an edited address isn't. */
 export function isWall(v: string | null | undefined): v is string {
-	return !!v && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d)?$/.test(v);
+	const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(v ?? '');
+	if (!m) return false;
+	const [y, month, d, h, min] = m.slice(1).map((x) => Number(x ?? 0));
+	// February 30 would quietly become March 2.
+	const date = new Date(Date.UTC(2000, month - 1, d));
+	date.setUTCFullYear(y, month - 1, d);
+	return date.getUTCMonth() === month - 1 && date.getUTCDate() === d && h < 24 && min < 60;
 }
 
 export function formatWall(w: Wall, allDay: boolean): string {
@@ -88,7 +94,9 @@ export function instant(w: Wall, zone: string): Date {
 	const guess = Date.UTC(w.y, w.m - 1, w.d, w.h, w.min);
 	const first = guess - offsetAt(guess, zone);
 	const second = guess - offsetAt(first, zone);
-	return new Date(Math.min(first, second));
+	const wanted = formatWall(w, false);
+	const exact = [first, second].filter((at) => formatWall(partsIn(at, zone), false) === wanted);
+	return new Date(Math.min(...(exact.length > 0 ? exact : [first, second])));
 }
 
 /** The wall-clock time an instant shows in the given zone. */
@@ -112,4 +120,9 @@ export function addDays(date: string, days: number): string {
 /** Monday-based weekday, 0 = Monday. */
 export function weekday(date: string): number {
 	return (toFloating(parseWall(date.slice(0, 10))).getUTCDay() + 6) % 7;
+}
+
+/** The date it is on this device at an instant. */
+export function localDay(at: Date): string {
+	return formatWall({ y: at.getFullYear(), m: at.getMonth() + 1, d: at.getDate(), h: 0, min: 0 }, true);
 }

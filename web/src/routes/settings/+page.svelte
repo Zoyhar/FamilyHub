@@ -2,16 +2,18 @@
 	import { version } from '$app/env';
 	import { i18n, LOCALES, setLocalePreference, t, type Locale } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
-	import type { Principal } from '#lib/api/client.js';
+	import { api, type Principal } from '#lib/api/client.js';
 	import { messageFor } from '#lib/errors.js';
 	import NotificationSettings from '#lib/components/NotificationSettings.svelte';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
+	import { today } from '#lib/calendar/time.js';
 	import { ACCENTS, applyAppearance, SWATCHES, THEMES, type Accent, type Theme } from '#lib/appearance.js';
 
 	let profileName = $state('');
 	let profileBirthdate = $state('');
 	let profileAudience = $state<Principal[]>([]);
 	let profileLoadedFor = $state('');
+	let audienceKnown = false;
 	let profileSaved = $state(false);
 	let profileError = $state('');
 
@@ -22,6 +24,18 @@
 			profileBirthdate = me.birthdate ?? '';
 			profileAudience = [...me.birthdateAudience];
 			profileLoadedFor = me.id;
+			// A first birthdate is shared with one's households unless chosen otherwise: show it before saving.
+			if (!me.birthdate && profileAudience.length === 0) {
+				api
+					.listHouseholds()
+					.then((hh) => {
+						if (profileAudience.length === 0) profileAudience = hh.map((h) => ({ type: 'household' as const, id: h.id }));
+						audienceKnown = true;
+					})
+					.catch(() => undefined);
+			} else {
+				audienceKnown = true;
+			}
 		}
 	});
 
@@ -30,12 +44,10 @@
 		profileSaved = false;
 		profileError = '';
 		try {
-			const firstBirthdate = !session.me?.birthdate && profileAudience.length === 0;
 			await session.update({
 				displayName: profileName,
 				birthdate: profileBirthdate || null,
-				// Left out on a first birthdate so the server applies its default (your households).
-				...(firstBirthdate ? {} : { birthdateAudience: profileAudience })
+				...(audienceKnown && profileBirthdate ? { birthdateAudience: profileAudience } : {})
 			});
 			profileAudience = [...(session.me?.birthdateAudience ?? [])];
 			profileSaved = true;
@@ -91,7 +103,7 @@
 		</label>
 		<label class="field">
 			{t('profile.birthdate')}
-			<input type="date" bind:value={profileBirthdate} />
+			<input type="date" bind:value={profileBirthdate} min="1900-01-01" max={today()} />
 		</label>
 		{#if profileBirthdate}
 			<div class="field">

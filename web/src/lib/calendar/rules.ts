@@ -1,4 +1,4 @@
-import { addMinutes, isWall, parseWall, toFloating, weekday } from './time';
+import { addDays, isWall, parseWall, toFloating, weekday } from './time';
 import { RRule } from 'rrule';
 
 export type Freq = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -102,7 +102,8 @@ export function fromRule(rule: string | null, start: string): Repeat {
 }
 
 /**
- * Splits a series at one of its occurrences for "this and following": `before` ends just before it,
+ * Splits a series at one of its occurrences for "this and following": `before` ends the day before, which the
+ * form shows and writes back unchanged,
  * `after` is the rule of the new series starting there, with any COUNT reduced accordingly.
  */
 export function splitRule(rule: string, seriesStart: string, at: string): { before: string; after: string } {
@@ -115,7 +116,6 @@ export function splitRule(rule: string, seriesStart: string, at: string): { befo
 	}
 	const before = new Map(p);
 	before.delete('COUNT');
-	const last = at.length === 10 ? `${at}T00:00` : at;
-	before.set('UNTIL', `${addMinutes(last, -1).replaceAll('-', '').replace(':', '')}00Z`);
+	before.set('UNTIL', untilOf(addDays(at, -1)));
 	return { before: join(before), after: join(after) };
 }

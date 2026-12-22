@@ -260,3 +260,107 @@ test('a page that crashes says so, and the rest of the app still works', async (
 	await a.goto('/nowhere');
 	await expect(a.getByRole('heading', { name: 'This page doesn’t exist.' })).toBeVisible();
 });
+
+test('long texts never make a page wider than a small phone', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await a.goto('/');
+	const ids = await seed(a);
+	const word = 'Donaudampfschifffahrtsgesellschaftskapitänsmützen';
+	const link = `https://example.com/${'path-'.repeat(30)}`;
+	const wishes = uuid();
+	await push(
+		a,
+		{ type: 'updateList', targetId: ids.list, title: word + word.slice(0, 30) },
+		{ type: 'updateItem', targetId: ids.item, text: link },
+		{ type: 'createItem', targetId: uuid(), listId: ids.list, text: '🎂'.repeat(200), position: 'W' },
+		{ type: 'addComment', targetId: uuid(), itemId: ids.item, text: link },
+		{ type: 'updateCalendar', targetId: ids.calendar, title: word },
+		{ type: 'updateEvent', targetId: ids.event, title: word.repeat(4).slice(0, 200), notes: link, location: word.repeat(6).slice(0, 300) },
+		{ type: 'createList', targetId: wishes, kind: 'gift', title: 'Wishes', audience: [] },
+		{ type: 'createItem', targetId: uuid(), listId: wishes, text: link, position: 'V' }
+	);
+	await a.request.patch('/api/v1/me', { data: { displayName: word } });
+	await a.request.patch(`/api/v1/households/${ids.household}`, { data: { name: word } });
+	await a.setViewportSize({ width: 320, height: 640 });
+	const pages = ['/', '/lists', `/lists/${ids.list}`, `/lists/${ids.list}/items/${ids.item}`, `/lists/${wishes}`, '/lists/new', '/calendar', '/calendar?view=month&day=2027-03-16',
+		'/calendar/new', '/calendar/calendars', `/calendar/event/${ids.event}`, `/calendar/event/${ids.event}/edit?scope=all`, '/members', `/members/households/${ids.household}`,
+		`/members/groups/${ids.group}`, `/members/people/${ids.person}`, '/members/groups/new', '/settings'];
+	const wide: string[] = [];
+	for (const locale of ['fr', 'en']) {
+		await a.evaluate((l) => localStorage.setItem('familyhub.locale', l), locale);
+		for (const url of pages) {
+			await a.goto(url);
+			await expect(a.locator('main h1').first(), url).toBeVisible();
+			await a.waitForTimeout(150);
+			const width = await a.evaluate(() => document.documentElement.scrollWidth);
+			if (width > 320) {
+				const who = await a.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > 321).map((e) => `${e.tagName}.${e.className}`).slice(-3));
+				wide.push(`${locale} ${url}: ${width} ${who}`);
+			}
+		}
+	}
+	await a.request.patch('/api/v1/me', { data: { displayName: 'Alice' } });
+	await a.request.patch(`/api/v1/households/${ids.household}`, { data: { name: 'E2E family' } });
+	expect(wide).toEqual([]);
+});
+
+test('the event form keeps what was chosen, and a double tap adds one event', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await a.goto('/');
+	await seed(a);
+	await a.goto('/calendar/new?date=2026-12-22'); // a Tuesday
+	const title = `Double ${Date.now()}`;
+	await a.getByLabel('Title').fill(title);
+	await a.locator('input[type=time]').last().fill('23:30');
+	await a.locator('input[type=time]').first().fill('09:30');
+	await a.locator('input[type=time]').first().dispatchEvent('change');
+	await a.getByLabel('Starts').first().fill('2027-01-08');
+	await a.getByLabel('Repeat').selectOption('weekly');
+	await expect(a.getByRole('button', { name: 'Friday' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(a.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'false');
+	const sent: string[] = [];
+	a.on('request', (r) => {
+		if (r.url().endsWith('/sync')) for (const m of (r.postDataJSON() as { mutations: { type: string; title?: string }[] }).mutations) if (m.title === title) sent.push(m.type);
+	});
+	await a.locator('form button[type=submit]').evaluate((b: HTMLButtonElement) => (b.click(), b.click()));
+	await expect(a.getByRole('heading', { name: title })).toBeVisible();
+	await expect(a.getByText('Friday, January 8')).toBeVisible();
+	await expect.poll(() => sent).toEqual(['createEvent']);
+});
+
+test('changes made by one person never leave under someone else’s name', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await a.goto('/');
+	const ids = await seed(a);
+	await a.goto(`/lists/${ids.list}`);
+	await expect(a.getByText('Bins')).toBeVisible();
+	await a.route('**/api/v1/**', (r) => r.abort());
+	await a.getByLabel('Add an item').fill('Alice only');
+	await a.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(a.getByText('Alice only')).toBeVisible();
+
+	// Bob signs in on the same tablet.
+	await a.unroute('**/api/v1/**');
+	await a.context().setExtraHTTPHeaders({ 'X-Dev-User': bob });
+	const texts: string[] = [];
+	a.on('request', (r) => {
+		if (r.url().endsWith('/sync')) texts.push(r.postData() ?? '');
+	});
+	await a.reload();
+	await expect.poll(() => texts.length).toBeGreaterThan(0);
+	await a.waitForTimeout(500);
+	expect(texts.filter((t) => t.includes('Alice only'))).toEqual([]);
+});
+
+test('the app notices by itself that the server is back', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await a.goto('/');
+	await expect(a.getByRole('heading', { level: 1 })).toBeVisible();
+	await a.route('**/api/v1/**', (r) => r.fulfill({ status: 502, body: 'bad gateway' }));
+	await a.reload();
+	const banner = a.getByText('can’t be reached', { exact: false }).first();
+	await expect(banner).toBeVisible();
+	await a.unroute('**/api/v1/**');
+	await a.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the next sync
+	await expect(banner).toBeHidden();
+});

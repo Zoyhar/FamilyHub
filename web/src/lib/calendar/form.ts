@@ -3,7 +3,7 @@ import type { Mutation } from '../lists/apply';
 import { defaultAlarms } from './alarms';
 import type { CalendarEvent } from './occurrences';
 import { defaultRepeat, fromRule, toRule, type Repeat } from './rules';
-import { addMinutes, isWall, minutesBetween } from './time';
+import { addMinutes, isWall, minutesBetween, weekday } from './time';
 
 /** What the event form edits; times split into date and time inputs. */
 export interface EventValues {
@@ -66,14 +66,27 @@ export function valuesOf(e: CalendarEvent, startWall = e.start, endWall = e.end,
 	};
 }
 
+/** The server's limits; date inputs carry them too, so that the browser explains. */
+export const MIN_DATE = '1900-01-01';
+export const MAX_DATE = '2200-12-31';
+
 export function wallsOf(v: EventValues): { start: string; end: string } {
 	return v.allDay
 		? { start: v.startDate, end: v.endDate }
 		: { start: `${v.startDate}T${v.startTime}`, end: `${v.endDate}T${v.endTime}` };
 }
 
-/** Moving the start keeps the event's length. */
-export function shiftEnd(before: EventValues, after: EventValues): void {
+/**
+ * Moving the start keeps the event's length, and the weekday of an event repeated on its own day only.
+ * `before` holds the start as it was; the end is taken as it is now.
+ */
+export function moveStart(before: EventValues, after: EventValues): void {
+	const day = isWall(before.startDate) && isWall(after.startDate) ? weekday(before.startDate) : null;
+	if (day !== null && after.repeat.weekdays.join() === String(day)) after.repeat.weekdays = [weekday(after.startDate)];
+	shiftEnd({ ...before, endDate: after.endDate, endTime: after.endTime }, after);
+}
+
+function shiftEnd(before: EventValues, after: EventValues): void {
 	const old = wallsOf(before);
 	if (![old.start, old.end, wallsOf(after).start].every(isWall)) return;
 	const length = minutesBetween(old.start, old.end);
@@ -92,7 +105,7 @@ export function endsBeforeStart(v: EventValues): boolean {
 export function isValid(v: EventValues): boolean {
 	const { start, end } = wallsOf(v);
 	const until = !!v.repeat.custom || v.repeat.freq === 'none' || v.repeat.ends !== 'until' || isWall(v.repeat.until);
-	return v.title.trim() !== '' && isWall(start) && isWall(end) && end >= start && until;
+	return v.title.trim() !== '' && isWall(start) && isWall(end) && end >= start && start >= MIN_DATE && end.slice(0, 10) <= MAX_DATE && until;
 }
 
 type Fields = Omit<Mutation, 'id' | 'type' | 'targetId'>;

@@ -21,14 +21,19 @@
 		selected = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id];
 	}
 
+	let busy = $state(false);
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
+		if (busy) return;
+		busy = true;
 		error = '';
 		try {
 			const g = await api.createGroup(name, selected);
 			await goto(`/members/groups/${g.id}`, { replaceState: true });
 		} catch (e) {
 			error = messageFor(e);
+		} finally {
+			busy = false;
 		}
 	}
 </script>
@@ -64,7 +69,7 @@
 	{/if}
 
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
-	<div class="actions"><button class="button" type="submit">{t('group.create')}</button></div>
+	<div class="actions"><button class="button" type="submit" disabled={busy}>{t('group.create')}</button></div>
 </form>
 
 <style>

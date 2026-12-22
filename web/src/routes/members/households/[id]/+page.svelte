@@ -8,6 +8,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import PersonRow from '#lib/components/PersonRow.svelte';
 	import ShareMessage from '#lib/components/ShareMessage.svelte';
+	import { today } from '#lib/calendar/time.js';
 	import { shareOrCopy } from '#lib/share.js';
 
 	const id = $derived(page.params.id ?? '');
@@ -42,7 +43,11 @@
 		if (id) load();
 	});
 
+	let busy = false;
+	/** One action at a time: a double tap must not add two children. */
 	async function run(action: () => Promise<unknown>) {
+		if (busy) return false;
+		busy = true;
 		actionError = '';
 		try {
 			await action();
@@ -51,6 +56,8 @@
 		} catch (e) {
 			actionError = messageFor(e);
 			return false;
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -237,7 +244,7 @@
 					</label>
 					<label class="field">
 						{t('profile.birthdate')}
-						<input type="date" bind:value={childBirthdate} />
+						<input type="date" bind:value={childBirthdate} min="1900-01-01" max={today()} />
 					</label>
 					<div class="actions">
 						<button class="button" type="submit">{t('common.create')}</button>
