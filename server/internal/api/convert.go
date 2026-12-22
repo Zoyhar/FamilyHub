@@ -93,6 +93,24 @@ func toSummary(p store.PersonSummary) PersonSummary {
 	return PersonSummary{Id: p.ID, DisplayName: p.DisplayName, Kind: PersonKind(p.Kind)}
 }
 
+func toSummaries(in []store.PersonSummary) []PersonSummary {
+	out := make([]PersonSummary, 0, len(in))
+	for _, p := range in {
+		out = append(out, toSummary(p))
+	}
+	return out
+}
+
+func toRemovalPreview(r store.Removal) RemovalPreview {
+	return RemovalPreview{
+		LostChildren:    toSummaries(r.LostChildren),
+		LostGuardians:   toSummaries(r.LostGuardians),
+		WithoutGuardian: toSummaries(r.WithoutGuardian),
+		DeletesProfile:  r.DeletesProfile,
+		HandedOver:      r.HandedOver,
+	}
+}
+
 func toRefs(in []store.Ref) []Ref {
 	out := make([]Ref, 0, len(in))
 	for _, r := range in {
@@ -114,10 +132,6 @@ func toPerson(p store.Person) Person {
 	if p.Relation != nil {
 		relation = nullable.NewNullableWithValue(PersonRelation(*p.Relation))
 	}
-	guardians := make([]PersonSummary, 0, len(p.Guardians))
-	for _, g := range p.Guardians {
-		guardians = append(guardians, toSummary(g))
-	}
 	return Person{
 		Id:                p.ID,
 		DisplayName:       p.DisplayName,
@@ -126,7 +140,7 @@ func toPerson(p store.Person) Person {
 		Birthdate:         nullableString(p.Birthdate),
 		BirthdateAudience: toAudience(p.BirthdateAudience),
 		Relation:          relation,
-		Guardians:         guardians,
+		Guardians:         toSummaries(p.Guardians),
 		Households:        toRefs(p.Households),
 		Groups:            toRefs(p.Groups),
 		CanEdit:           p.CanEdit,

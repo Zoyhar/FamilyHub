@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, type Household, type Member, type Role } from '#lib/api/client.js';
+	import { api, type Household, type Member, type PersonSummary, type RemovalPreview, type Role } from '#lib/api/client.js';
 	import { messageFor } from '#lib/errors.js';
-	import { t } from '#lib/i18n/index.svelte.js';
+	import { i18n, t, tp } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import PersonRow from '#lib/components/PersonRow.svelte';
@@ -71,15 +71,46 @@
 		run(() => api.setMemberRole(id, m.person.id, role));
 	}
 
-	function remove(m: Member) {
-		if (!hh || !confirm(t('household.confirmRemove', { name: m.person.displayName, household: hh.name }))) return;
+	const names = (people: PersonSummary[]) =>
+		new Intl.ListFormat(i18n.locale, { type: 'conjunction' }).format(people.map((p) => p.displayName));
+
+	/** Asks before someone leaves, saying what that changes; false when they can't or it was declined. */
+	async function confirmRemoval(who: { id: string; name: string }, question: string): Promise<boolean> {
+		actionError = '';
+		const self = who.id === session.me?.id;
+		let r: RemovalPreview;
+		try {
+			r = await api.previewRemoval(id, who.id);
+		} catch (e) {
+			actionError = messageFor(e);
+			return false;
+		}
+		if (r.withoutGuardian.length > 0) {
+			actionError = t('household.withoutGuardian', { children: names(r.withoutGuardian) });
+			return false;
+		}
+		const lines = [question];
+		if (r.lostChildren.length > 0) {
+			const children = names(r.lostChildren);
+			lines.push(self ? t('household.youLoseChildren', { children }) : t('household.losesChildren', { name: who.name, children }));
+		}
+		if (r.lostGuardians.length > 0) lines.push(t('household.losesGuardians', { name: who.name, guardians: names(r.lostGuardians) }));
+		if (r.deletesProfile) lines.push(t('household.deletesProfile', { name: who.name }));
+		if (r.handedOver > 0) lines.push(self ? tp('household.youHandOver', r.handedOver) : tp('household.handsOver', r.handedOver, { name: who.name }));
+		return confirm(lines.join('\n\n'));
+	}
+
+	async function remove(m: Member) {
+		if (!hh) return;
+		const { id: userId, displayName: name } = m.person;
+		if (!(await confirmRemoval({ id: userId, name }, t('household.confirmRemove', { name, household: hh.name })))) return;
 		openMember = null;
-		run(() => api.removeMember(id, m.person.id));
+		run(() => api.removeMember(id, userId));
 	}
 
 	async function leave() {
-		if (!hh || !session.me || !confirm(t('household.confirmLeave', { household: hh.name }))) return;
-		actionError = '';
+		if (!hh || !session.me) return;
+		if (!(await confirmRemoval({ id: session.me.id, name: session.me.displayName }, t('household.confirmLeave', { household: hh.name })))) return;
 		try {
 			await api.removeMember(id, session.me.id);
 			await goto('/members');

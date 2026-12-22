@@ -162,6 +162,30 @@ func (s *Server) RemoveMember(ctx context.Context, req RemoveMemberRequestObject
 	return RemoveMember204Response{}, nil
 }
 
+func (s *Server) PreviewRemoval(ctx context.Context, req PreviewRemovalRequestObject) (PreviewRemovalResponseObject, error) {
+	uid, err := actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.store.PreviewRemoval(ctx, req.HouseholdId, uid, req.UserId)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewRemoval200JSONResponse(toRemovalPreview(r)), nil
+}
+
+func (s *Server) AddChildToHousehold(ctx context.Context, req AddChildToHouseholdRequestObject) (AddChildToHouseholdResponseObject, error) {
+	uid, err := actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.store.AddChildToHousehold(ctx, req.HouseholdId, uid, req.PersonId)
+	if err != nil {
+		return nil, err
+	}
+	return AddChildToHousehold200JSONResponse(toPerson(p)), nil
+}
+
 func (s *Server) CreateManagedProfile(ctx context.Context, req CreateManagedProfileRequestObject) (CreateManagedProfileResponseObject, error) {
 	uid, err := actor(ctx)
 	if err != nil {

@@ -88,12 +88,57 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a member (admins), or leave the household (self). */
+        /**
+         * Remove a member (admins), or leave the household (self).
+         * @description Someone looks after a child for as long as they share a household: with the last one, that ends (409
+         *     `last_guardian` when nobody else would be left). The calendars and lists they shared with the household go
+         *     to the admin removing them, or to another admin.
+         */
         delete: operations["removeMember"];
         options?: never;
         head?: never;
         /** Change a member's role (admins only). */
         patch: operations["updateMember"];
+        trace?: never;
+    };
+    "/households/{householdId}/members/{userId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                householdId: components["parameters"]["HouseholdId"];
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        /** What removing this member, or leaving, would change; for those who may do it. */
+        get: operations["previewRemoval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/households/{householdId}/children/{personId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                householdId: components["parameters"]["HouseholdId"];
+                personId: components["parameters"]["PersonId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Add an existing child profile to one more household, as its guardian and an admin of the household. */
+        put: operations["addChildToHousehold"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/households/{householdId}/children": {
@@ -910,6 +955,18 @@ export interface components {
          *     apply to all its occurrences.
          */
         Alarms: number[];
+        RemovalPreview: {
+            /** @description Children the member would no longer look after. */
+            lostChildren: components["schemas"]["PersonSummary"][];
+            /** @description When the member is a child, who would no longer look after them. */
+            lostGuardians: components["schemas"]["PersonSummary"][];
+            /** @description Children nobody would look after any more; not empty when the removal is refused. */
+            withoutGuardian: components["schemas"]["PersonSummary"][];
+            /** @description The member is a child profile in no other household. */
+            deletesProfile: boolean;
+            /** @description Calendars and lists that would go to an admin. */
+            handedOver: number;
+        };
         NotificationSettings: {
             /** @description When someone adds the user, or a child they look after, to an event. */
             added: boolean;
@@ -1299,6 +1356,56 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    previewRemoval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                householdId: components["parameters"]["HouseholdId"];
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The consequences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovalPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addChildToHousehold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                householdId: components["parameters"]["HouseholdId"];
+                personId: components["parameters"]["PersonId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The child. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Person"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     createManagedProfile: {

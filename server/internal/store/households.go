@@ -231,45 +231,252 @@ func ensureAnotherAdmin(ctx context.Context, q querier, table, key, value string
 	return nil
 }
 
-// RemoveMember removes userID from a household: admins remove anyone, members can only leave.
-// A child profile that ends up in no household is deleted.
+// Removal is what changes when someone leaves a household. One looks after a child for as long as one shares a
+// household with them.
+type Removal struct {
+	LostChildren    []PersonSummary // children the leaver no longer looks after
+	LostGuardians   []PersonSummary // when a child leaves: who no longer looks after them
+	WithoutGuardian []PersonSummary // children nobody would look after: the removal is refused
+	DeletesProfile  bool            // a child profile left in no household
+	HandedOver      int             // calendars and lists that go to an admin
+}
+
+// Calendars (c) and lists (l) of ?2 shared with household ?1. A wish list stays with whose wishes it holds.
+const (
+	sharedCalendarsSQL = `SELECT c.id, '' FROM calendars c WHERE c.owner_id = ?2 AND EXISTS (SELECT 1 FROM audience_entries a
+		WHERE a.object_type = 'calendar' AND a.object_id = c.id AND a.principal_type = 'household' AND a.principal_id = ?1)`
+	sharedListsSQL = `SELECT l.id, '' FROM lists l WHERE l.owner_id = ?2 AND COALESCE(l.recipient_id, '') <> ?2 AND EXISTS (SELECT 1 FROM audience_entries a
+		WHERE a.object_type = 'list' AND a.object_id = l.id AND a.principal_type = 'household' AND a.principal_id = ?1)`
+	// apartWithout: guardian g and child would share no household without ?1.
+	apartWithoutSQL = `NOT EXISTS (SELECT 1 FROM memberships x JOIN memberships y ON y.household_id = x.household_id
+		WHERE x.user_id = g.guardian_id AND y.user_id = g.child_id AND x.household_id <> ?1)`
+)
+
+func planRemoval(ctx context.Context, q querier, householdID string, leaver User) (Removal, error) {
+	var r Removal
+	var err error
+	if leaver.Kind == KindManaged {
+		elsewhere, err := exists(ctx, q, `SELECT 1 FROM memberships WHERE user_id = ? AND household_id <> ?`, leaver.ID, householdID)
+		if err != nil || !elsewhere {
+			r.DeletesProfile = !elsewhere
+			return r, err
+		}
+		if r.LostGuardians, err = summaries(ctx, q, `SELECT u.id, u.display_name, u.kind FROM guardians g JOIN users u ON u.id = g.guardian_id
+			WHERE g.child_id = ?2 AND `+apartWithoutSQL+` ORDER BY u.display_name COLLATE NOCASE`, householdID, leaver.ID); err != nil {
+			return r, err
+		}
+		var guardians int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM guardians WHERE child_id = ?`, leaver.ID).Scan(&guardians); err != nil {
+			return r, err
+		}
+		if len(r.LostGuardians) == guardians {
+			r.WithoutGuardian = []PersonSummary{{ID: leaver.ID, DisplayName: leaver.DisplayName, Kind: leaver.Kind}}
+		}
+		return r, nil
+	}
+
+	lost := `SELECT u.id, u.display_name, u.kind FROM guardians g JOIN users u ON u.id = g.child_id
+		WHERE g.guardian_id = ?2 AND EXISTS (SELECT 1 FROM memberships WHERE household_id = ?1 AND user_id = g.child_id) AND ` + apartWithoutSQL
+	if r.LostChildren, err = summaries(ctx, q, lost+` ORDER BY u.display_name COLLATE NOCASE`, householdID, leaver.ID); err != nil {
+		return r, err
+	}
+	if r.WithoutGuardian, err = summaries(ctx, q, lost+` AND NOT EXISTS (SELECT 1 FROM guardians o WHERE o.child_id = g.child_id AND o.guardian_id <> ?2)
+		ORDER BY u.display_name COLLATE NOCASE`, householdID, leaver.ID); err != nil {
+		return r, err
+	}
+	for _, query := range []string{sharedCalendarsSQL, sharedListsSQL} {
+		owned, err := refs(ctx, q, query, householdID, leaver.ID)
+		if err != nil {
+			return r, err
+		}
+		r.HandedOver += len(owned)
+	}
+	return r, nil
+}
+
+// requireRemover: admins remove anyone, members can only leave.
+func requireRemover(ctx context.Context, q querier, householdID, actor, userID string) (User, error) {
+	role, err := householdRole(ctx, q, householdID, actor)
+	if err != nil {
+		return User{}, err
+	}
+	if actor != userID && role != RoleAdmin {
+		return User{}, ErrForbidden
+	}
+	if _, err := householdRole(ctx, q, householdID, userID); err != nil {
+		return User{}, err
+	}
+	return userByID(ctx, q, userID)
+}
+
+func (s *Store) PreviewRemoval(ctx context.Context, householdID, actor, userID string) (Removal, error) {
+	var r Removal
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		leaver, err := requireRemover(ctx, tx, householdID, actor, userID)
+		if err != nil {
+			return err
+		}
+		r, err = planRemoval(ctx, tx, householdID, leaver)
+		return err
+	})
+	return r, err
+}
+
+// RemoveMember removes userID from a household, with the consequences described by Removal.
 func (s *Store) RemoveMember(ctx context.Context, householdID, actor, userID string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		actorRole, err := householdRole(ctx, tx, householdID, actor)
+		leaver, err := requireRemover(ctx, tx, householdID, actor, userID)
 		if err != nil {
 			return err
 		}
-		if actor != userID && actorRole != RoleAdmin {
-			return ErrForbidden
-		}
-		targetRole, err := householdRole(ctx, tx, householdID, userID)
+		role, err := householdRole(ctx, tx, householdID, userID)
 		if err != nil {
 			return err
 		}
-		if targetRole == RoleAdmin {
+		if role == RoleAdmin {
 			if err := ensureAnotherAdmin(ctx, tx, `memberships`, `household_id`, householdID); err != nil {
 				return err
 			}
+		}
+		plan, err := planRemoval(ctx, tx, householdID, leaver)
+		if err != nil {
+			return err
+		}
+		if len(plan.WithoutGuardian) > 0 {
+			return conflict("last_guardian", "a child would be left without a guardian")
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memberships WHERE household_id = ? AND user_id = ?`,
 			householdID, userID); err != nil {
 			return err
 		}
-		target, err := userByID(ctx, tx, userID)
-		if err != nil {
-			return err
+		if plan.DeletesProfile {
+			return deleteUser(ctx, tx, userID)
 		}
-		if target.Kind == KindManaged {
-			orphan, err := exists(ctx, tx, `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = ?)`, userID)
+		for _, child := range plan.LostChildren {
+			if err := s.dropGuardian(ctx, tx, child.ID, userID); err != nil {
+				return err
+			}
+		}
+		for _, guardian := range plan.LostGuardians {
+			if err := s.dropGuardian(ctx, tx, userID, guardian.ID); err != nil {
+				return err
+			}
+		}
+		if leaver.Kind == KindManaged {
+			return nil
+		}
+		heir := actor
+		if actor == userID {
+			if err := tx.QueryRowContext(ctx, `SELECT user_id FROM memberships WHERE household_id = ? AND role = 'admin'
+				ORDER BY created_at, user_id LIMIT 1`, householdID).Scan(&heir); err != nil {
+				return err
+			}
+		}
+		return s.handOver(ctx, tx, householdID, userID, heir)
+	})
+}
+
+func (s *Store) dropGuardian(ctx context.Context, tx *sql.Tx, childID, guardianID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM guardians WHERE child_id = ? AND guardian_id = ?`, childID, guardianID); err != nil {
+		return err
+	}
+	return s.touchWishLists(ctx, tx, childID)
+}
+
+// handOver gives heir the calendars and lists that leaver, no longer a member, shared with the household. Events
+// leaver kept from the household leave with them.
+func (s *Store) handOver(ctx context.Context, tx *sql.Tx, householdID, leaver, heir string) error {
+	calendars, err := refs(ctx, tx, `SELECT c.id, c.owner_id FROM calendars c JOIN audience_entries a
+		ON a.object_type = 'calendar' AND a.object_id = c.id AND a.principal_type = 'household' AND a.principal_id = ?`, householdID)
+	if err != nil {
+		return err
+	}
+	for _, c := range calendars {
+		if c.Name != leaver {
+			still, err := exists(ctx, tx, `SELECT 1 FROM calendars c WHERE c.id = ?2 AND `+calendarMemberSQL, leaver, c.ID)
 			if err != nil {
 				return err
 			}
-			if orphan {
-				return deleteUser(ctx, tx, userID)
+			if still {
+				continue
 			}
 		}
-		return nil
+		v, err := nextVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := s.takePrivateEvents(ctx, tx, householdID, leaver, c.ID, v); err != nil {
+			return err
+		}
+		if c.Name == leaver {
+			if _, err := tx.ExecContext(ctx, `UPDATE calendars SET owner_id = ? WHERE id = ?`, heir, c.ID); err != nil {
+				return err
+			}
+			// What each person may do with its events changes with the owner.
+			if _, err := tx.ExecContext(ctx, `UPDATE events SET version = ? WHERE calendar_id = ?`, v, c.ID); err != nil {
+				return err
+			}
+		}
+		if err := touchCalendar(ctx, tx, c.ID, v); err != nil {
+			return err
+		}
+	}
+
+	lists, err := refs(ctx, tx, sharedListsSQL, householdID, leaver)
+	if err != nil {
+		return err
+	}
+	for _, l := range lists {
+		if _, err := tx.ExecContext(ctx, `UPDATE lists SET owner_id = ? WHERE id = ?`, heir, l.ID); err != nil {
+			return err
+		}
+		if err := s.touchList(ctx, tx, l.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takePrivateEvents moves the events leaver made in a calendar without showing them to the household to a calendar
+// of their own with the same name: a calendar's owner sees everything in it.
+func (s *Store) takePrivateEvents(ctx context.Context, tx *sql.Tx, householdID, leaver, calendarID string, version int64) error {
+	private, err := refs(ctx, tx, `SELECT e.id, '' FROM events e WHERE e.calendar_id = ? AND e.created_by = ? AND e.custom_audience = 1
+		AND e.recurrence_of IS NULL AND NOT EXISTS (SELECT 1 FROM audience_entries a WHERE a.object_type = 'event' AND a.object_id = e.id
+			AND a.principal_type = 'household' AND a.principal_id = ?)`, calendarID, leaver, householdID)
+	if err != nil || len(private) == 0 {
+		return err
+	}
+	own, now := id.New(), s.now().Format(timeLayout)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO calendars (id, owner_id, name, color, version, created_at, updated_at)
+		SELECT ?, ?, name, color, ?, ?, ? FROM calendars WHERE id = ?`, own, leaver, version, now, now, calendarID); err != nil {
+		return err
+	}
+	for _, e := range private {
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET calendar_id = ?1, version = ?2 WHERE id = ?3 OR recurrence_of = ?3`, own, version, e.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AddChildToHousehold adds a child profile actor looks after to one more household actor administers.
+func (s *Store) AddChildToHousehold(ctx context.Context, householdID, actor, childID string) (Person, error) {
+	var person Person
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireHouseholdAdmin(ctx, tx, householdID, actor); err != nil {
+			return err
+		}
+		if err := requireGuardianOf(ctx, tx, actor, childID); err != nil {
+			return err
+		}
+		if err := s.joinHousehold(ctx, tx, householdID, childID, RoleMember); err != nil {
+			return err
+		}
+		var err error
+		person, err = buildPerson(ctx, tx, actor, childID)
+		return err
 	})
+	return person, err
 }
 
 func deleteUser(ctx context.Context, tx *sql.Tx, userID string) error {

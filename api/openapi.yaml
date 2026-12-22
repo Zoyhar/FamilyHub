@@ -156,6 +156,10 @@ paths:
     delete:
       operationId: removeMember
       summary: Remove a member (admins), or leave the household (self).
+      description: |
+        Someone looks after a child for as long as they share a household: with the last one, that ends (409
+        `last_guardian` when nobody else would be left). The calendars and lists they shared with the household go
+        to the admin removing them, or to another admin.
       responses:
         "204":
           description: Removed.
@@ -165,6 +169,44 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+
+  /households/{householdId}/members/{userId}/removal:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+      - $ref: "#/components/parameters/UserId"
+    get:
+      operationId: previewRemoval
+      summary: What removing this member, or leaving, would change; for those who may do it.
+      responses:
+        "200":
+          description: The consequences.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemovalPreview"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /households/{householdId}/children/{personId}:
+    parameters:
+      - $ref: "#/components/parameters/HouseholdId"
+      - $ref: "#/components/parameters/PersonId"
+    put:
+      operationId: addChildToHousehold
+      summary: Add an existing child profile to one more household, as its guardian and an admin of the household.
+      responses:
+        "200":
+          description: The child.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /households/{householdId}/children:
     parameters:
@@ -1593,6 +1635,32 @@ components:
       maxItems: 5
       items:
         type: integer
+
+    RemovalPreview:
+      type: object
+      required: [lostChildren, lostGuardians, withoutGuardian, deletesProfile, handedOver]
+      properties:
+        lostChildren:
+          type: array
+          description: Children the member would no longer look after.
+          items:
+            $ref: "#/components/schemas/PersonSummary"
+        lostGuardians:
+          type: array
+          description: When the member is a child, who would no longer look after them.
+          items:
+            $ref: "#/components/schemas/PersonSummary"
+        withoutGuardian:
+          type: array
+          description: Children nobody would look after any more; not empty when the removal is refused.
+          items:
+            $ref: "#/components/schemas/PersonSummary"
+        deletesProfile:
+          type: boolean
+          description: The member is a child profile in no other household.
+        handedOver:
+          type: integer
+          description: Calendars and lists that would go to an admin.
 
     NotificationSettings:
       type: object
