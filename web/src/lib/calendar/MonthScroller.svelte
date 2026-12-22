@@ -187,13 +187,13 @@
 		text-transform: uppercase;
 	}
 
+	/* Two equal halves: the number above, the dots below. */
 	.cell {
 		display: grid;
-		justify-items: center;
-		align-content: start;
-		gap: 3px;
+		grid-template-rows: 1fr 1fr;
 		min-height: 46px;
-		padding: 6px 0;
+		padding: 0;
+		overflow: hidden;
 		border: 0;
 		border-radius: var(--radius-small);
 		background: var(--surface);
@@ -202,12 +202,6 @@
 	}
 
 	.cell.today .num {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		margin: -3px 0;
-		border-radius: 50%;
 		background: var(--accent);
 		color: var(--accent-contrast);
 		font-weight: 600;
@@ -218,13 +212,16 @@
 	}
 
 	.num {
+		display: grid;
+		place-items: center;
 		font-size: 15px;
 	}
 
 	.dots {
 		display: flex;
+		align-items: center;
+		justify-content: center;
 		gap: 3px;
-		min-height: 6px;
 	}
 
 	.dots span {
