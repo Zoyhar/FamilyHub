@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
+	"github.com/Zoyhar/FamilyHub/server/internal/backup"
 	"github.com/Zoyhar/FamilyHub/server/internal/config"
 	"github.com/Zoyhar/FamilyHub/server/internal/media"
 	"github.com/Zoyhar/FamilyHub/server/internal/notify"
@@ -29,6 +30,7 @@ var version = "dev"
 const (
 	mediaSweepInterval = 10 * time.Minute
 	notifyInterval     = 20 * time.Second
+	backupInterval     = time.Hour // how often it looks whether tonight's was made
 
 	// pushContact tells push services who runs the software sending to them; Apple requires a valid address.
 	pushContact = "https://github.com/Zoyhar/FamilyHub"
@@ -39,15 +41,77 @@ func main() {
 	defer stop()
 
 	var err error
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		err = healthcheck(ctx, os.Getenv)
-	} else {
+	switch command, args := command(os.Args[1:]); command {
+	case "":
 		err = run(ctx, os.Getenv)
+	case "healthcheck":
+		err = healthcheck(ctx, os.Getenv)
+	case "backup":
+		err = makeBackup(ctx, os.Getenv)
+	case "restore":
+		err = restore(ctx, os.Getenv, args)
+	default:
+		err = fmt.Errorf("unknown command %q: use backup, restore or healthcheck, or none to start the server", command)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "familyhub:", err)
 		os.Exit(1)
 	}
+}
+
+func command(args []string) (string, []string) {
+	if len(args) == 0 {
+		return "", nil
+	}
+	return args[0], args[1:]
+}
+
+func openBackups(getenv func(string) string) (*backup.Backups, error) {
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Backup.Dir == "" {
+		return nil, errors.New("backups are off: set FAMILYHUB_BACKUP_DIR")
+	}
+	return backup.New(cfg.Backup.Dir, cfg.DatabasePath(), cfg.MediaDir(), cfg.Backup.Keep, newLogger(cfg)), nil
+}
+
+func makeBackup(ctx context.Context, getenv func(string) string) error {
+	b, err := openBackups(getenv)
+	if err != nil {
+		return err
+	}
+	_, err = b.Create(ctx, backup.Manual)
+	return err
+}
+
+// restore lists the backups, or puts back the one named.
+func restore(ctx context.Context, getenv func(string) string, args []string) error {
+	b, err := openBackups(getenv)
+	if err != nil {
+		return err
+	}
+	if len(args) != 1 {
+		names, err := b.List()
+		if err != nil {
+			return err
+		}
+		fmt.Println("Usage: restore <name>, or restore latest. Backups, oldest first:")
+		for _, n := range names {
+			fmt.Println(" ", n)
+		}
+		return nil
+	}
+	replaced, err := b.Restore(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Println("Restored", args[0])
+	if replaced != "" {
+		fmt.Println("The previous database is in", replaced)
+	}
+	return nil
 }
 
 func run(ctx context.Context, getenv func(string) string) error {
@@ -57,6 +121,19 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	logger := newLogger(cfg)
 	slog.SetDefault(logger)
+
+	var backups *backup.Backups
+	if cfg.Backup.Dir != "" {
+		backups = backup.New(cfg.Backup.Dir, cfg.DatabasePath(), cfg.MediaDir(), cfg.Backup.Keep, logger)
+		// A failed backup is loud but doesn't keep the family out of the app.
+		if upgrade, err := store.NeedsUpgrade(ctx, cfg.DatabasePath()); err != nil {
+			logger.Error("check for an upgrade", "err", err)
+		} else if upgrade {
+			if _, err := backups.Create(ctx, backup.BeforeUpgrade); err != nil {
+				logger.Error("backup before the upgrade failed", "err", err)
+			}
+		}
+	}
 
 	st, err := store.Open(ctx, cfg.DatabasePath())
 	if err != nil {
@@ -69,6 +146,10 @@ func run(ctx context.Context, getenv func(string) string) error {
 		return err
 	}
 	go photos.Sweep(ctx, st, mediaSweepInterval, logger)
+
+	if backups != nil {
+		go backups.Run(ctx, backupInterval)
+	}
 
 	pushKey, err := st.ServerKey(ctx, "push", webpush.NewKey)
 	if err != nil {

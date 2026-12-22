@@ -16,7 +16,7 @@ Plan, milestones (M0–M5) and decisions live in the familyHub project doc `clau
 ```
 api/openapi.yaml            single source of truth for the HTTP API
 server/
-  cmd/familyhub/main.go     wiring, config, graceful shutdown, `healthcheck` subcommand — keep it thin
+  cmd/familyhub/main.go     wiring, config, graceful shutdown, `healthcheck`, `backup` and `restore` subcommands — keep it thin
   internal/config           environment variables → Config
   internal/auth             Cloudflare Access JWT verification, dev mode
   internal/store            SQLite: migrations, queries AND permission rules; domain errors
@@ -24,6 +24,7 @@ server/
   internal/server           HTTP assembly: middleware, sign-in gate, error → status mapping
   internal/webpush          Web Push encryption and VAPID, standard library only
   internal/notify           scheduler loop, sends what `store` queues; FR/EN texts of notifications (text.go)
+  internal/backup           nightly copies of the database and photos, restore
   internal/webui            serves the embedded SPA (dist/ is filled by `make web`)
   internal/id               UUIDv7
 web/src/

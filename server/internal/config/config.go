@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +23,13 @@ type Config struct {
 	LogFormat  string
 	Auth       Auth
 	Places     Places
+	Backup     Backup
+}
+
+// Backup is off when Dir is empty.
+type Backup struct {
+	Dir  string
+	Keep int // daily backups
 }
 
 // Places configures the address search for event locations.
@@ -74,6 +82,10 @@ func Load(getenv func(string) string) (Config, error) {
 			PhotonURL: get("FAMILYHUB_PHOTON_URL", "https://photon.komoot.io"),
 		},
 	}
+	cfg.Backup.Dir = get("FAMILYHUB_BACKUP_DIR", filepath.Join(cfg.DataDir, "backups"))
+	if cfg.Backup.Dir == "off" {
+		cfg.Backup.Dir = ""
+	}
 	// Google when a key is set, OpenStreetMap otherwise; FAMILYHUB_PLACES overrides.
 	cfg.Places.Provider = "osm"
 	if cfg.Places.GoogleKey != "" {
@@ -82,6 +94,11 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.Places.Provider = get("FAMILYHUB_PLACES", cfg.Places.Provider)
 
 	var errs []error
+	keep, err := strconv.Atoi(get("FAMILYHUB_BACKUP_KEEP", "14"))
+	if err != nil || keep < 1 {
+		errs = append(errs, errors.New("FAMILYHUB_BACKUP_KEEP must be a number of days, 1 or more"))
+	}
+	cfg.Backup.Keep = keep
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("FAMILYHUB_LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, fmt.Errorf("FAMILYHUB_LOG_LEVEL: %w", err))
 	}

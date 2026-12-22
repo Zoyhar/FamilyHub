@@ -45,7 +45,7 @@ On UGREEN NAS you can also paste the compose file into **Docker → Project → 
 
 **Reusing an existing cloudflared container:** drop the `cloudflared` service and `CF_TUNNEL_TOKEN`, attach `familyhub` to the Docker network your `cloudflared` already uses (declared as `external: true`), and point the tunnel's public hostname to `http://familyhub:8080`. Port 8080 is inside the container only and doesn't clash with other containers, since nothing is published on the NAS.
 
-The `data` folder holds `familyhub.db` (SQLite) and `media/` (list photos, already resized to 2048 px). Include the whole folder in your NAS backups; stopping the container is not required, but back up the `-wal` file alongside the database.
+The `data` folder holds `familyhub.db` (SQLite) and `media/` (list photos, already resized to 2048 px). FamilyHub makes its own backups of both, see §8.
 
 ## 4. Install the app on phones
 
@@ -91,6 +91,32 @@ Nothing to configure: the server creates its own key at the first start and keep
 - An alarm missed while the server was off still rings if it is at most 15 minutes late; birthdays and to-dos due that day, up to 3 hours.
 
 Use *Send a test* in the settings to check a device. The server log has a line for every reminder: `notification sent`, `notification not delivered` with the push service's reason, or `no device has notifications on`.
+
+## 8. Backups
+
+Every night after 3:00 (or at the next start, if the NAS was off) FamilyHub copies its database and photos to `data/backups`:
+
+- one `…_daily.db` file per night, the last 14 (`FAMILYHUB_BACKUP_KEEP`);
+- `media/`, the photos, including deleted ones for as long as a backup refers to them;
+- a `…_before-upgrade.db` file each time a new version changes the database.
+
+Each copy is checked before it counts as a backup. The log says `backup made` or `backup failed`.
+
+**Keep a copy elsewhere.** On the same disk, backups protect against mistakes, not against a dead or stolen NAS. Either point your NAS's backup tool (to another device or a cloud) at `data/backups`, whose files are always complete, or mount a folder of another disk there, as shown in `docker-compose.yml`. Don't let a tool copy `data/familyhub.db` itself: a copy made while the app writes can be unusable. Backups hold everything the family wrote: keep them private.
+
+```sh
+docker compose exec familyhub /familyhub backup           # one more, now
+docker compose run --rm familyhub restore                 # list them
+
+# Restore: the app must be stopped
+docker compose stop familyhub
+docker compose run --rm familyhub restore latest          # or a name from the list
+docker compose up -d
+```
+
+What was changed after the backup is lost, except changes still waiting on a phone that was offline. The replaced database isn't deleted: it is moved to `data/replaced_…`, which you can remove once all is well. Phones fetch everything again by themselves.
+
+**Moving to a new NAS:** set up FamilyHub there, copy the `backups` folder into the empty `data` folder, and restore.
 
 ## Updating
 
