@@ -13,6 +13,8 @@ export default defineConfig({
 			adapter: adapter({ pages: 'build', fallback: 'index.html' }),
 			paths: { relative: false },
 			version: { name: process.env.FAMILYHUB_VERSION ?? 'dev' },
+			// Registered in lib/pwa.svelte.ts, which explains why.
+			serviceWorker: { register: false },
 			csp: {
 				mode: 'hash',
 				directives: {
