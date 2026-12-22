@@ -290,3 +290,39 @@ func TestDevicesAndServerKey(t *testing.T) {
 		}
 	}
 }
+
+// A reminder waits for a phone that is offline until shortly before the next one, or until the event starts.
+func TestHowLongAlarmsWait(t *testing.T) {
+	f := newFamily(t)
+	f.device(t, f.alice, f.bob)
+	cal := f.newCalendar(t, f.alice, Principal{Type: PrincipalHousehold, ID: f.thelen.ID})
+	tests := []struct {
+		name       string
+		alarms     []int
+		allDay     bool
+		at, expiry string
+	}{
+		{"a later one follows", []int{1440, 60}, false, "2027-03-09T10:00", "2027-03-10T08:30"},
+		{"the last one", []int{1440, 60}, false, "2027-03-10T09:00", "2027-03-10T10:00"},
+		{"two close together", []int{30, 10}, false, "2027-03-10T09:30", "2027-03-10T09:50"},
+		{"when it starts", []int{0}, false, "2027-03-10T10:00", "2027-03-10T10:30"},
+		{"all-day, evening before", []int{360}, true, "2027-03-09T18:00", "2027-03-11T00:00"},
+		{"all-day, both", []int{360, -540}, true, "2027-03-09T18:00", "2027-03-10T08:30"},
+		{"all-day, on the day", []int{360, -540}, true, "2027-03-10T09:00", "2027-03-11T00:00"},
+	}
+	for _, tc := range tests {
+		f.clock(t, "2027-03-01T12:00")
+		opts := []func(*Mutation){at("2027-03-10T10:00", "2027-03-10T11:00"), withAlarms(tc.alarms...)}
+		if tc.allDay {
+			opts = []func(*Mutation){at("2027-03-10", "2027-03-10"), allDay, withAlarms(tc.alarms...)}
+		}
+		event := f.newEvent(t, f.alice, cal, opts...)
+		f.syncApplied(t, f.bob, mut(MutationSetAlarms, event, withAlarms(5))) // someone else's don't count
+		got := f.ring(t, tc.at)
+		loc := must[*time.Location](t)(time.LoadLocation("Europe/Brussels"))
+		if len(got) != 1 || got[0].Expires.In(loc).Format("2006-01-02T15:04") != tc.expiry {
+			t.Errorf("%s: %+v, want until %s", tc.name, got, tc.expiry)
+		}
+		f.syncApplied(t, f.alice, mut(MutationDeleteEvent, event))
+	}
+}

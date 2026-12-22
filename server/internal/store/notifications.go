@@ -29,6 +29,8 @@ const (
 
 	// An alarm missed by more than this, e.g. while the server was off, is no longer useful.
 	alarmGrace = 15 * time.Minute
+	// A phone that was offline still gets an alarm until this long before the next one takes over.
+	alarmHandover = 30 * time.Minute
 	// Edits made right after adding someone reach them in one notification.
 	addedDelay  = time.Minute
 	addedExpiry = 24 * time.Hour
@@ -339,6 +341,17 @@ func (s *Store) QueueAlarms(ctx context.Context) error {
 			return err
 		}
 
+		// The same person's next alarm on the same event, if any.
+		following := func(a alarm) (int, bool) {
+			next, found := 0, false
+			for _, b := range alarms {
+				if b.series == a.series && b.user == a.user && b.minutes < a.minutes && (!found || b.minutes > next) {
+					next, found = b.minutes, true
+				}
+			}
+			return next, found
+		}
+
 		events := map[string][]alarmEvent{}
 		for _, a := range alarms {
 			group, ok := events[a.series]
@@ -358,10 +371,17 @@ func (s *Store) QueueAlarms(ctx context.Context) error {
 				if due.Before(created) {
 					continue
 				}
+				expires := o.over
+				if next, ok := following(a); ok {
+					expires = alarmExpiry(due, o.at.Add(-time.Duration(next)*time.Minute))
+				}
+				if !expires.After(due) {
+					expires = due.Add(alarmHandover) // "when it starts"
+				}
 				key := strings.Join([]string{NotifyAlarm, a.user, o.row, o.wall, fmt.Sprint(a.minutes)}, "|")
 				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notifications (dedupe, user_id, kind, event_id, start_at, due_at, expires_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?)`, key, a.user, NotifyAlarm, o.row, o.wall, due.UTC().Format(timeLayout),
-					due.Add(2*alarmGrace).UTC().Format(timeLayout)); err != nil {
+					expires.UTC().Format(timeLayout)); err != nil {
 					return err
 				}
 			}
@@ -369,6 +389,14 @@ func (s *Store) QueueAlarms(ctx context.Context) error {
 		_, err = tx.ExecContext(ctx, `DELETE FROM notifications WHERE due_at < ?`, now.Add(-notificationRetention).Format(timeLayout))
 		return err
 	})
+}
+
+// alarmExpiry leaves some quiet between an alarm delivered late and the next one, unless they are close together.
+func alarmExpiry(due, next time.Time) time.Time {
+	if t := next.Add(-alarmHandover); t.After(due) {
+		return t
+	}
+	return next
 }
 
 // alarmEvents loads an event and, when it repeats, its changed occurrences. The latter are left out of the series.
@@ -403,6 +431,7 @@ func alarmEvents(ctx context.Context, q querier, seriesID string) ([]alarmEvent,
 type eventStart struct {
 	row, wall string
 	at        time.Time
+	over      time.Time // when an alarm stops being useful: at the start, or at the end of an all-day event's first day
 }
 
 // startsBetween lists the starts within (from, to] of an event's occurrences.
@@ -412,7 +441,13 @@ func startsBetween(events []alarmEvent, from, to time.Time) []eventStart {
 		consider := func(wall time.Time) {
 			at, err := recur.Instant(wall, e.zone)
 			if err == nil && at.After(from) && !at.After(to) {
-				out = append(out, eventStart{e.row, recur.FormatWall(wall, e.allDay), at})
+				over := at
+				if e.allDay {
+					if over, err = recur.Instant(wall.AddDate(0, 0, 1), e.zone); err != nil {
+						return
+					}
+				}
+				out = append(out, eventStart{e.row, recur.FormatWall(wall, e.allDay), at, over})
 			}
 		}
 		start, err := recur.ParseWall(e.start, e.allDay)
@@ -466,7 +501,7 @@ func nextStart(events []alarmEvent, now time.Time) string {
 		for _, wall := range candidates {
 			at, err := recur.Instant(wall, e.zone)
 			if err == nil && at.After(now) && (best.wall == "" || at.Before(best.at)) {
-				best = eventStart{e.row, recur.FormatWall(wall, e.allDay), at}
+				best = eventStart{row: e.row, wall: recur.FormatWall(wall, e.allDay), at: at}
 			}
 		}
 	}

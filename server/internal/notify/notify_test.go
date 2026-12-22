@@ -16,7 +16,8 @@ import (
 func TestTexts(t *testing.T) {
 	now := time.Date(2027, 3, 15, 17, 30, 0, 0, time.UTC) // Monday, 18:30 in Brussels
 	base := store.Notification{Key: "k", Kind: store.NotifyAlarm, EventID: "e", SeriesID: "e", Title: "Judo", Zone: "Europe/Brussels",
-		EventZone: "Europe/Brussels", StartWall: "2027-03-15T19:30", Location: "Hall"}
+		EventZone: "Europe/Brussels", StartWall: "2027-03-15T19:30", Location: "Hall",
+		Expires: now.Add(time.Hour)}
 	tests := []struct {
 		name            string
 		change          func(*store.Notification)
@@ -24,6 +25,8 @@ func TestTexts(t *testing.T) {
 	}{
 		{"alarm", func(*store.Notification) {}, "Today, 19:30 · Hall", "/calendar/event/e", ""},
 		{"french", func(n *store.Notification) { n.Locale, n.StartWall = "fr", "2027-03-16T19:30" }, "Demain, 19:30 · Hall", "/calendar/event/e", ""},
+		{"deliverable until tomorrow", func(n *store.Notification) { n.StartWall, n.Expires = "2027-03-16T19:30", now.Add(12*time.Hour) },
+			"Tuesday, March 16, 19:30 · Hall", "/calendar/event/e", ""},
 		{"other zone", func(n *store.Notification) { n.EventZone = "America/New_York" }, "Tomorrow, 00:30 · Hall", "/calendar/event/e", ""},
 		{"occurrence", func(n *store.Notification) { n.Repeats, n.StartWall = true, "2027-04-01T08:00" }, "Thursday, April 1, 08:00 · Hall",
 			"/calendar/event/e?at=2027-04-01T08%3A00", ""},
