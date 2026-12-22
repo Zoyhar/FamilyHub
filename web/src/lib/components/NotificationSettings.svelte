@@ -57,7 +57,7 @@
 
 	const test = () =>
 		run(async () => {
-			const { devices } = await api.testPush();
+			const devices = await push.test();
 			return devices > 0 ? tp('push.testSent', devices) : t('push.testNone');
 		});
 

@@ -2,10 +2,22 @@ import { api } from './api/client';
 import { deviceZone } from './calendar/time';
 import { pwa } from './pwa.svelte';
 
-/** `install`: iPhones only allow notifications once the app is on the Home Screen. */
-export type PushState = 'loading' | 'on' | 'off' | 'denied' | 'install' | 'unsupported';
+/**
+ * `on` means the server has confirmed it. `unconfirmed`: it could not, so nothing may arrive.
+ * `install`: iPhones only allow notifications once the app is on the Home Screen.
+ */
+export type PushState = 'loading' | 'on' | 'unconfirmed' | 'off' | 'denied' | 'install' | 'unsupported';
 
 const KEY = 'familyhub.push';
+const WORKER_TIMEOUT_MS = 10_000;
+
+/** The page's service worker; `ready` alone would wait for ever when its installation failed. */
+function worker(): Promise<ServiceWorkerRegistration> {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error('no service worker')), WORKER_TIMEOUT_MS);
+		void navigator.serviceWorker.ready.then((r) => (clearTimeout(timer), resolve(r)));
+	});
+}
 
 function wanted(): boolean {
 	try {
@@ -42,19 +54,23 @@ class Push {
 			this.state = 'denied';
 			return;
 		}
-		const registration = await navigator.serviceWorker.ready;
-		const subscription = await registration.pushManager.getSubscription();
-		if (Notification.permission !== 'granted' || (!subscription && !wanted())) {
+		if (Notification.permission !== 'granted') {
 			this.state = 'off';
 			return;
 		}
-		this.state = subscription ? 'on' : 'off';
 		try {
+			const registration = await worker();
+			const subscription = await registration.pushManager.getSubscription();
+			if (!subscription && !wanted()) {
+				this.state = 'off';
+				return;
+			}
 			// Browsers drop subscriptions at times: renew one the user had turned on.
 			await this.save(subscription ?? (await this.subscribe(registration)));
 			this.state = 'on';
 		} catch (error) {
-			console.warn('notifications not confirmed, trying again at the next start', error);
+			this.state = 'unconfirmed';
+			console.warn('notifications not confirmed', error);
 		}
 	}
 
@@ -65,14 +81,26 @@ class Push {
 			this.state = permission === 'denied' ? 'denied' : 'off';
 			return;
 		}
-		await this.save(await this.subscribe(await navigator.serviceWorker.ready));
+		await this.save(await this.subscribe(await worker()));
 		remember(true);
 		this.state = 'on';
 	}
 
+	/** Sends a test. When no device takes it, this one gets a new subscription and a second chance. */
+	async test(): Promise<number> {
+		const registration = await worker();
+		const current = await registration.pushManager.getSubscription();
+		await this.save(current ?? (await this.subscribe(registration)));
+		const { devices } = await api.testPush();
+		if (devices > 0) return devices;
+		await (await registration.pushManager.getSubscription())?.unsubscribe();
+		await this.save(await this.subscribe(registration));
+		return (await api.testPush()).devices;
+	}
+
 	async disable(): Promise<void> {
 		remember(false);
-		const registration = await navigator.serviceWorker.ready;
+		const registration = await worker();
 		const subscription = await registration.pushManager.getSubscription();
 		if (subscription) {
 			// Unsubscribing here is what counts: the server forgets the device by itself if it can't be told now.

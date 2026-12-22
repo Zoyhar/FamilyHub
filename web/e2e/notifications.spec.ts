@@ -152,3 +152,27 @@ test('a push shows a notification; Remind me sets the alarm, a tap opens the eve
 	await expect(b.getByRole('heading', { name: 'Choir' })).toBeVisible();
 	await expect(b.getByText('1 hour before')).toBeVisible();
 });
+
+test('the app admits when the server does not know this device', async ({ browser }) => {
+	const a = await as(browser, alice);
+	await fakePushService(a);
+	await a.goto('/settings');
+	await a.getByRole('button', { name: 'Turn on notifications' }).click();
+	await expect(a.getByText('Notifications are on for this device.')).toBeVisible();
+
+	await a.route('**/push/subscriptions', (r) => r.fulfill({ status: 502, contentType: 'text/html', body: 'bad gateway' }));
+	await a.reload();
+	await expect(a.getByText('couldn’t confirm', { exact: false })).toBeVisible();
+	await expect(a.getByText('Notifications are on for this device.')).toHaveCount(0);
+	await a.unroute('**/push/subscriptions');
+	await a.getByRole('button', { name: 'Try again' }).click();
+	await expect(a.getByText('Notifications are on for this device.')).toBeVisible();
+
+	// No device takes the test: this one subscribes anew before giving up.
+	let tests = 0;
+	await a.route('**/push/test', (r) => r.fulfill({ json: { devices: tests++ } }));
+	const renewed = a.waitForRequest((r) => tests === 1 && r.url().endsWith('/push/subscriptions'));
+	await a.getByRole('button', { name: 'Send a test' }).click();
+	await renewed;
+	await expect(a.getByText('Sent to 1 device.')).toBeVisible();
+});

@@ -25,6 +25,13 @@
 		<p class="hint">{t('push.off')}</p>
 		<button class="button small" type="button" onclick={enable} disabled={busy}>{t('push.enable')}</button>
 	</div>
+{:else if push.state === 'unconfirmed'}
+	<div class="prompt">
+		<p class="error" role="alert">{t('push.unconfirmed')}</p>
+		<button class="button small" type="button" onclick={enable} disabled={busy}>{t('push.retry')}</button>
+	</div>
+{:else if push.state === 'loading'}
+	<p class="hint">{t('push.checking')}</p>
 {:else if push.state === 'denied'}
 	<p class="hint">{t('push.denied')}</p>
 {:else if push.state === 'install'}

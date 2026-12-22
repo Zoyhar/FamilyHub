@@ -71,6 +71,11 @@ func (n *Notifier) tick(ctx context.Context) error {
 	}
 	errs := []error{queueErr}
 	for _, d := range due {
+		if len(d.Devices) == 0 {
+			n.log.WarnContext(ctx, "notification not sent: no device has notifications on", "kind", d.Kind, "user", d.UserID)
+			errs = append(errs, n.store.NotificationSent(ctx, d.Key))
+			continue
+		}
 		msg := write(d, n.now())
 		if n.deliver(ctx, d.Devices, msg, d.Expires.Sub(n.now())) > 0 {
 			n.log.InfoContext(ctx, "notification sent", "kind", d.Kind, "devices", len(d.Devices))

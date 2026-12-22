@@ -107,13 +107,13 @@ func TestDelivery(t *testing.T) {
 		}
 		return out
 	}
-	fs := &fakeStore{due: []store.Notification{{Key: "a", Devices: device("ok", "gone")}, {Key: "b", Devices: device("down")}, {Key: "c", Devices: device("down", "ok")}}}
+	fs := &fakeStore{due: []store.Notification{{Key: "a", Devices: device("ok", "gone")}, {Key: "b", Devices: device("down")}, {Key: "c", Devices: device("down", "ok")}, {Key: "nobody"}}}
 	sender := &fakeSender{}
 	n := New(fs, sender, slog.New(slog.DiscardHandler))
 	if err := n.tick(context.Background()); err == nil {
 		t.Error("the queueing error is lost")
 	}
-	if !slices.Equal(fs.sent, []string{"a", "c"}) || !slices.Equal(fs.failed, []string{"b"}) || !slices.Equal(fs.forgotten, []string{"gone"}) {
+	if !slices.Equal(fs.sent, []string{"a", "c", "nobody"}) || !slices.Equal(fs.failed, []string{"b"}) || !slices.Equal(fs.forgotten, []string{"gone"}) {
 		t.Fatalf("sent %v failed %v forgotten %v", fs.sent, fs.failed, fs.forgotten)
 	}
 

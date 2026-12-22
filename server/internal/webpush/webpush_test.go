@@ -107,7 +107,7 @@ func TestSend(t *testing.T) {
 func TestNeverReachesTheHomeNetwork(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:443", "192.168.1.10:443", "10.0.0.1:443", "169.254.1.1:443", "100.100.1.1:443",
 		"0.0.0.0:443", "[::1]:443", "[fd00::1]:443", "[fe80::1]:443", "[::ffff:192.168.1.10]:443"} {
-		if err := publicOnly("tcp", addr, nil); !errors.Is(err, ErrInvalid) {
+		if err := publicOnly("tcp", addr, nil); !errors.Is(err, ErrBlocked) {
 			t.Errorf("%s: %v", addr, err)
 		}
 	}
@@ -116,7 +116,7 @@ func TestNeverReachesTheHomeNetwork(t *testing.T) {
 	}
 	sub := rfcSub
 	sub.Endpoint = "https://127.0.0.1/x"
-	if err := testSender(t).Send(context.Background(), sub, []byte("x"), time.Minute); !errors.Is(err, ErrInvalid) {
+	if err := testSender(t).Send(context.Background(), sub, []byte("x"), time.Minute); !errors.Is(err, ErrBlocked) {
 		t.Errorf("the check isn't wired in: %v", err)
 	}
 }
