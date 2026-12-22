@@ -133,11 +133,14 @@ func when(t texts, n store.Notification, now time.Time) string {
 		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
 	}
 	date := t.date(t, start)
-	switch day(start) - day(now.In(loc)) {
-	case 0:
-		date = t.today
-	case 1:
-		date = t.tomorrow
+	// A phone that is offline may show this until it expires: "tomorrow" must still be true then.
+	if today := day(now.In(loc)); today == day(n.Expires.In(loc)) {
+		switch day(start) - today {
+		case 0:
+			date = t.today
+		case 1:
+			date = t.tomorrow
+		}
 	}
 	return fmt.Sprintf(t.at, date, clock)
 }
