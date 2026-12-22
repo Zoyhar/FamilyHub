@@ -69,7 +69,7 @@ export const fr: Record<MessageKey, string> = {
 	'role.admin': 'Admin',
 	'role.member': 'Membre',
 	'kind.managed': 'Profil enfant',
-	'household.namePlaceholder': 'p. ex. Famille Thelen',
+	'household.namePlaceholder': 'p. ex. Famille Martin',
 	'household.rename': 'Renommer',
 	'household.invite': 'Inviter quelqu’un',
 	'household.inviteEmail': 'Adresse e-mail',

@@ -11,20 +11,20 @@ In the Cloudflare dashboard → **Zero Trust**:
    - Keep **One-time PIN** enabled as backup (code sent by email).
    - Each person must use the same email address with both methods: FamilyHub identifies users by email.
 2. **Access → Applications → Add an application → Self-hosted**
-   - Application domain: e.g. `hub.thelen-family.be`.
+   - Application domain: e.g. `hub.example.com`.
    - Session duration: a long one (e.g. **1 month**) so the installed app rarely asks to sign in again.
    - Identity providers: Google and One-time PIN.
    - Policy: **Allow**, include **Emails** — list the invited family members (or an Access group).
 3. Open the application's **Overview** tab and copy the **Application Audience (AUD) Tag** → `CF_ACCESS_AUD`.
 4. Your team domain (Settings → Custom pages, e.g. `myteam.cloudflareaccess.com`) → `CF_ACCESS_TEAM_DOMAIN`.
 
-The free Zero Trust plan covers up to 50 users. Children's managed profiles (coming in milestone 1) don't sign in and don't count.
+The free Zero Trust plan covers up to 50 users. Children's managed profiles don't sign in and don't count.
 
 ## 2. Cloudflare Tunnel: how traffic reaches the NAS
 
 1. **Networks → Tunnels → Create a tunnel → Cloudflared**, name it (e.g. `nas`).
 2. Copy the token from the install command (the long string after `--token`) → `CF_TUNNEL_TOKEN`.
-3. **Public hostname**: `hub.thelen-family.be` → service `HTTP` → `familyhub:8080`.
+3. **Public hostname**: `hub.example.com` → service `HTTP` → `familyhub:8080`.
 
 If a `cloudflared` container already runs on the NAS for other services, you can reuse it instead: remove the `cloudflared` service from the compose file, attach the `familyhub` service to that tunnel's Docker network, and point the public hostname to `familyhub:8080`.
 
@@ -49,9 +49,9 @@ The `data` folder holds `familyhub.db` (SQLite) and `media/` (list photos, alrea
 
 ## 4. Install the app on phones
 
-Open `https://hub.thelen-family.be`, sign in, then:
+Open `https://hub.example.com`, sign in, then:
 
-- **iPhone/iPad (Safari):** Share → *Add to Home Screen*. Required for notifications later.
+- **iPhone/iPad (Safari):** Share → *Add to Home Screen*. Required for notifications.
 - **Android (Chrome):** menu → *Install app*.
 
 ## 5. First sign-in and inviting people
@@ -125,7 +125,16 @@ What was changed after the backup is lost, except changes still waiting on a pho
 docker compose pull && docker compose up -d
 ```
 
-Database migrations run automatically at start-up. Pin `FAMILYHUB_TAG` to a version (e.g. `0.1.0`) if you prefer to upgrade deliberately; `edge` follows the main branch. An older version refuses a database upgraded by a newer one: to go back, restore the `before-upgrade` backup with the older version (§8).
+Database migrations run automatically at start-up. `FAMILYHUB_TAG` chooses what you follow:
+
+| Tag | What you get |
+|---|---|
+| `latest` | every release (the default) |
+| `1.0` | fixes to version 1.0 only |
+| `1.0.0` | exactly that version |
+| `edge` | every change as it is merged: for trying things out, not for a family that relies on it |
+
+Read the [release notes](https://github.com/Zoyhar/FamilyHub/releases) before a new major version. Before an upgrade changes the database, FamilyHub makes a backup of it. An older version refuses a database upgraded by a newer one: to go back, restore the `before-upgrade` backup with the older version (§8).
 
 ## Troubleshooting
 
