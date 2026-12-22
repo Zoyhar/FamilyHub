@@ -127,7 +127,10 @@ func limitBody(next http.Handler) http.Handler {
 		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, apiBase+"/photos/") {
 			limit = maxUploadBytes
 			// Not every ResponseWriter supports deadlines (httptest's does not); the server default then applies.
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadReadTimeout))
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(uploadReadTimeout))
+			// Counted from the start of the request too: without it a slow upload succeeds but is never answered.
+			_ = rc.SetWriteDeadline(time.Now().Add(uploadReadTimeout + 30*time.Second))
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)

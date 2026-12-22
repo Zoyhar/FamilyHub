@@ -5,6 +5,7 @@ package places
 import (
 	"context"
 	"errors"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -81,4 +82,13 @@ func (l *Limiter) Allow(user string) bool {
 		}
 	}
 	return true
+}
+
+// withoutURL keeps what someone typed, which is part of the address called, out of the logs.
+func withoutURL(err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		return u.Err
+	}
+	return err
 }

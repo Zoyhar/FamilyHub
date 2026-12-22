@@ -164,7 +164,7 @@ func TestCancelledEvents(t *testing.T) {
 	f.wantTold(t, "2027-03-01T12:15")
 	until(judo, "20270305T180000Z")
 	f.wantTold(t, "2027-03-01T12:20", "cancelled bob Judo 2027-03-06T18:00 and later")
-	until(judo, "20270302T170000Z")
+	until(judo, "20270304T170000Z")
 	until(judo, "20270305T180000Z") // changed her mind
 	f.wantTold(t, "2027-03-01T12:25")
 

@@ -180,6 +180,11 @@ func (s *Store) addComment(ctx context.Context, tx *sql.Tx, actor string, m Muta
 	} else if taken {
 		return conflict("already_exists", "a comment with this id already exists")
 	}
+	if full, err := hasMany(ctx, tx, maxComments, `SELECT 1 FROM comments WHERE object_type = ? AND object_id = ?`, t.objectType, t.objectID); err != nil {
+		return err
+	} else if full {
+		return conflict("too_many", "no more comments here")
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO comments (id, object_type, object_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		m.TargetID, t.objectType, t.objectID, actor, text, s.now().Format(timeLayout)); err != nil {
@@ -269,8 +274,9 @@ func (s *Store) checkPhoto(ctx context.Context, tx *sql.Tx, actor string, in Pho
 		return nil, target{}, err
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM photos WHERE object_type = ? AND object_id = ?`,
-		t.objectType, t.objectID).Scan(&count); err != nil {
+	// Counting what is hidden from the recipient of a gift list would tell them it is there.
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM photos WHERE object_type = ? AND object_id = ? AND (uploaded_by = ? OR NOT ?)`,
+		t.objectType, t.objectID, actor, t.hidden("")).Scan(&count); err != nil {
 		return nil, target{}, err
 	}
 	if count >= MaxItemPhotos {

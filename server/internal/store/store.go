@@ -34,6 +34,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
+	// It holds everything the family wrote. SQLite gives its side files the same permissions.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open database file: %w", err)
+	}
+	f.Close()
+	// Best effort, for a file made by an older version: some network folders have no permissions to change.
+	_ = os.Chmod(path, 0o600)
 	q := url.Values{}
 	for _, p := range []string{"journal_mode(WAL)", "foreign_keys(1)", "busy_timeout(5000)", "synchronous(NORMAL)"} {
 		q.Add("_pragma", p)
@@ -93,6 +101,15 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Its structure may not suit this version, which would fail in obscure ways.
+	var current int
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+		return err
+	}
+	if newest := migrations[len(migrations)-1].version; current > newest {
+		return fmt.Errorf("this database was made by a newer version of FamilyHub (structure %d, this version knows %d): update, or restore a backup", current, newest)
+	}
+
 	for _, m := range migrations {
 		var applied bool
 		if err := s.db.QueryRowContext(ctx,

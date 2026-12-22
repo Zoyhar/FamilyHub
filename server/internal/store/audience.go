@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 )
 
 const (
@@ -62,8 +63,14 @@ func audienceOf(ctx context.Context, q querier, objectType, objectID string) ([]
 	return principals, rows.Err()
 }
 
-// setAudience validates that actor may share with each principal, then replaces the audience.
-func (s *Store) setAudience(ctx context.Context, tx *sql.Tx, actor, objectType, objectID string, principals []Principal) error {
+// setAudience validates that actor may share with each principal, then replaces the audience. Those already in it, or in
+// already, may stay even if actor has left them since: forms don't show them, and would otherwise fail for good.
+func (s *Store) setAudience(ctx context.Context, tx *sql.Tx, actor, objectType, objectID string, principals []Principal, already ...Principal) error {
+	current, err := audienceOf(ctx, tx, objectType, objectID)
+	if err != nil {
+		return err
+	}
+	already = append(already, current...)
 	seen := map[Principal]bool{}
 	var clean []Principal
 	for _, p := range principals {
@@ -71,6 +78,10 @@ func (s *Store) setAudience(ctx context.Context, tx *sql.Tx, actor, objectType, 
 			continue
 		}
 		seen[p] = true
+		if slices.Contains(already, p) {
+			clean = append(clean, p)
+			continue
+		}
 		var ok bool
 		var err error
 		switch p.Type {
@@ -87,11 +98,22 @@ func (s *Store) setAudience(ctx context.Context, tx *sql.Tx, actor, objectType, 
 			return err
 		}
 		if !ok {
+			if gone, err := isGone(ctx, tx, p); err != nil {
+				return err
+			} else if gone {
+				continue // deleted since this device last heard
+			}
 			return invalid("audience contains someone you don't share a household or group with")
 		}
 		clean = append(clean, p)
 	}
 	return writeAudience(ctx, tx, objectType, objectID, clean)
+}
+
+func isGone(ctx context.Context, q querier, p Principal) (bool, error) {
+	table := map[string]string{PrincipalUser: "users", PrincipalHousehold: "households", PrincipalGroup: "user_groups"}[p.Type]
+	known, err := exists(ctx, q, `SELECT 1 FROM `+table+` WHERE id = ?`, p.ID)
+	return !known, err
 }
 
 func writeAudience(ctx context.Context, tx *sql.Tx, objectType, objectID string, principals []Principal) error {

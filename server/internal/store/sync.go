@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -104,8 +105,17 @@ func (s *Store) Sync(ctx context.Context, actor string, in SyncInput) (SyncResul
 	var out SyncResult
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		out.Results = make([]MutationResult, 0, len(mutations))
-		for _, m := range mutations {
-			res, err := s.applyOnce(ctx, tx, actor, m)
+		for i := 0; i < len(mutations); i++ {
+			if i+1 < len(mutations) && splitsSeries(mutations[i], mutations[i+1]) {
+				pair, err := s.applySplit(ctx, tx, actor, mutations[i], mutations[i+1])
+				if err != nil {
+					return err
+				}
+				out.Results = append(out.Results, pair...)
+				i++
+				continue
+			}
+			res, err := s.applyOnce(ctx, tx, actor, mutations[i])
 			if err != nil {
 				return err
 			}
@@ -170,6 +180,45 @@ func visibleLists(ctx context.Context, tx *sql.Tx, actor string) (map[string]int
 		visible[id] = v
 	}
 	return visible, rows.Err()
+}
+
+// splitsSeries recognises "this and following": a series cut short, then continued by a new one.
+func splitsSeries(end, next Mutation) bool {
+	return end.Type == MutationUpdateEvent && end.SetRRule && end.RRule != nil &&
+		next.Type == MutationCreateEvent && next.ContinuesEvent != "" && next.ContinuesEvent == end.TargetID
+}
+
+// applySplit applies both halves or neither: cutting a series whose continuation is refused would lose its later dates.
+// The new half comes first, to take over what belongs to its dates before the old one lets go of it.
+func (s *Store) applySplit(ctx context.Context, tx *sql.Tx, actor string, end, next Mutation) ([]MutationResult, error) {
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT split`); err != nil {
+		return nil, err
+	}
+	created, err := s.applyOnce(ctx, tx, actor, next)
+	if err != nil {
+		return nil, err
+	}
+	ended, err := s.applyOnce(ctx, tx, actor, end)
+	if err != nil {
+		return nil, err
+	}
+	if refused := cmp.Or(created.Code, ended.Code); refused != "" && created.Status != ended.Status {
+		if _, err := tx.ExecContext(ctx, `ROLLBACK TO split`); err != nil {
+			return nil, err
+		}
+		for _, r := range []*MutationResult{&created, &ended} {
+			r.Status, r.Code = "rejected", refused
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO applied_mutations (id, user_id, status, code, created_at) VALUES (?, ?, ?, ?, ?)`,
+				r.ID, actor, r.Status, r.Code, s.now().Format(timeLayout)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := forgetCut(ctx, tx, actor, end.TargetID); err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, `RELEASE split`)
+	return []MutationResult{ended, created}, err
 }
 
 // applyOnce applies m unless its id was already seen, in which case the first result is returned.
@@ -447,6 +496,11 @@ func (s *Store) createItem(ctx context.Context, tx *sql.Tx, actor string, m Muta
 	} else if taken {
 		return conflict("already_exists", "an item with this id already exists")
 	}
+	if full, err := hasMany(ctx, tx, maxListItems, `SELECT 1 FROM list_items WHERE list_id = ?`, m.ListID); err != nil {
+		return err
+	} else if full {
+		return conflict("too_many", "this list is full")
+	}
 
 	var assignee, due sql.NullString
 	if a.kind == ListTodo {
@@ -477,11 +531,7 @@ func (s *Store) createItem(ctx context.Context, tx *sql.Tx, actor string, m Muta
 }
 
 func (s *Store) updateItem(ctx context.Context, tx *sql.Tx, actor string, m Mutation) error {
-	listID, _, err := itemList(ctx, tx, m.TargetID)
-	if err != nil {
-		return err
-	}
-	a, err := accessToList(ctx, tx, actor, listID)
+	listID, a, err := itemAccess(ctx, tx, actor, m.TargetID)
 	if err != nil {
 		return err
 	}
@@ -548,11 +598,7 @@ func nullString(v *string) sql.NullString {
 
 // deleteItem removes an item; a reserved gift is archived instead so nobody loses their reservation.
 func (s *Store) deleteItem(ctx context.Context, tx *sql.Tx, actor, itemID string) error {
-	listID, _, err := itemList(ctx, tx, itemID)
-	if err != nil {
-		return err
-	}
-	a, err := accessToList(ctx, tx, actor, listID)
+	listID, a, err := itemAccess(ctx, tx, actor, itemID)
 	if err != nil {
 		return err
 	}
@@ -613,8 +659,12 @@ func (s *Store) unreserveItem(ctx context.Context, tx *sql.Tx, actor, itemID str
 	if err != nil {
 		return err
 	}
-	if _, err := accessToList(ctx, tx, actor, listID); err != nil {
+	a, err := accessToList(ctx, tx, actor, listID)
+	if err != nil {
 		return err
+	}
+	if !a.canReserve {
+		return ErrForbidden // whatever the answer below, it would tell the recipient what is reserved
 	}
 	var by string
 	err = tx.QueryRowContext(ctx, `SELECT reserved_by FROM gift_reservations WHERE item_id = ?`, itemID).Scan(&by)

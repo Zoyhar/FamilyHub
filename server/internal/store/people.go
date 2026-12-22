@@ -254,10 +254,27 @@ func (s *Store) AddGuardian(ctx context.Context, actor, childID, guardianID stri
 			`INSERT OR IGNORE INTO guardians (child_id, guardian_id) VALUES (?, ?)`, childID, guardianID); err != nil {
 			return err
 		}
+		if err := s.touchWishLists(ctx, tx, childID); err != nil {
+			return err
+		}
 		person, err = buildPerson(ctx, tx, actor, childID)
 		return err
 	})
 	return person, err
+}
+
+// touchWishLists makes devices fetch a person's gift lists again: who may edit them, or see reservations, has changed.
+func (s *Store) touchWishLists(ctx context.Context, tx *sql.Tx, recipient string) error {
+	lists, err := refs(ctx, tx, `SELECT id, '' FROM lists WHERE recipient_id = ?`, recipient)
+	if err != nil {
+		return err
+	}
+	for _, l := range lists {
+		if err := s.touchList(ctx, tx, l.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetRelation records what personID is to actor, and the mirror relation for personID.

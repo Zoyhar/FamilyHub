@@ -130,6 +130,20 @@ func (s *Store) SignIn(ctx context.Context, email string) (User, error) {
 		if err != nil {
 			return err
 		}
+		// A child profile offered to two addresses goes to the first; the other offer is void.
+		open := invites[:0]
+		for _, inv := range invites {
+			valid := inv.targetUserID == ""
+			if !valid {
+				if valid, err = exists(ctx, tx, `SELECT 1 FROM users WHERE id = ? AND kind = 'managed'`, inv.targetUserID); err != nil {
+					return err
+				}
+			}
+			if valid {
+				open = append(open, inv)
+			}
+		}
+		invites = open
 		if len(invites) == 0 {
 			return ErrNotInvited
 		}
@@ -154,6 +168,14 @@ func (s *Store) SignIn(ctx context.Context, email string) (User, error) {
 			}
 			// From now on the person manages their own profile.
 			if _, err := tx.ExecContext(ctx, `DELETE FROM guardians WHERE child_id = ?`, userID); err != nil {
+				return err
+			}
+			// Offers of the same profile to other addresses are void now.
+			if _, err := tx.ExecContext(ctx, `UPDATE invitations SET status = 'revoked', updated_at = ?
+				WHERE target_user_id = ? AND email <> ? AND status = 'pending'`, now, userID, email); err != nil {
+				return err
+			}
+			if err := s.touchWishLists(ctx, tx, userID); err != nil {
 				return err
 			}
 		} else {

@@ -20,11 +20,18 @@ const (
 
 	maxListTitle = 80
 	maxItemText  = 500
+
+	// Far beyond a family's use; they keep one device's bug or malice from filling the NAS.
+	maxListItems      = 2000
+	maxCalendarEvents = 20000
+	maxComments       = 1000
+
+	minYear, maxYear = 1900, 2200
 )
 
 var (
 	idPattern       = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
-	positionPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
+	positionPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,1000}$`) // grows by a character every few appends
 )
 
 type ListItem struct {
@@ -243,8 +250,15 @@ func cleanText(text string, max int, what string) (string, error) {
 	return text, nil
 }
 
+// hasMany reports whether query finds limit rows or more.
+func hasMany(ctx context.Context, q querier, limit int, query string, args ...any) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM (`+query+`)`, args...).Scan(&n)
+	return n >= limit, err
+}
+
 func validDate(v string) error {
-	if _, err := time.Parse("2006-01-02", v); err != nil {
+	if d, err := time.Parse("2006-01-02", v); err != nil || d.Year() < minYear || d.Year() > maxYear {
 		return invalid("dates must be YYYY-MM-DD")
 	}
 	return nil

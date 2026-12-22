@@ -305,6 +305,13 @@ func (s *Store) queueCancelled(ctx context.Context, tx *sql.Tx, actor string, c 
 	return nil
 }
 
+// forgetCut takes back the news that a series ends: its later dates go on in the one that continues it.
+func forgetCut(ctx context.Context, tx *sql.Tx, actor, seriesID string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE kind = 'cancelled' AND subject_id = ? AND actor_id = ?
+		AND done_at IS NULL AND json_extract(previous, '$.Following')`, seriesID, actor)
+	return err
+}
+
 func (d cancelledDate) in(dates []cancelledDate) bool {
 	return slices.ContainsFunc(dates, func(o cancelledDate) bool { return o.Row == d.Row && o.Start == d.Start })
 }
