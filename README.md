@@ -4,14 +4,18 @@
 
 A self-hosted family organiser — shared calendars, lists and members across several households — built as an installable, offline-capable web app (PWA) in French and English. It runs as a single small Docker container on a NAS, behind Cloudflare Tunnel and Cloudflare Access.
 
-> **Status:** milestone 3a (calendar). Members, households, groups and invitations work, and so do lists (to-do, shopping, gift, with comments and photos) and shared calendars with repeating events, offline included. Address search, an ICS feed for phone calendars and a birthdays calendar come next.
+![Home, month view, list of events and a gift list, in French](docs/images/screenshots.jpg)
 
-## Features (planned for v1)
+## Features
 
-- **Members** — several households, cross-household groups, invitation-only access, managed profiles for children, shared birthdays with reminders.
-- **Calendar** — shared and personal calendars, recurring events, participants, per-event visibility, Google Maps locations, per-person reminders, photos and comments.
-- **Lists** — to-dos, shopping lists and gift lists (reservations hidden from the recipient), with the same visibility, photos and comments.
-- **Offline first** — the app opens and shows the last known data without network; changes sync when back online.
+- **Members:** several households, groups across households, access by invitation only, profiles for children without an account, birthdays shared with the people you choose.
+- **Calendar:** shared and personal calendars, repeating events (one date, from a date on, or all), participants, visibility per event, places with a Google Maps link, photos and comments.
+- **Lists:** to-dos with an assignee and a due date, shopping lists, and gift lists whose recipient never sees what is reserved.
+- **Notifications:** each person's own reminders, events that move or are cancelled, to-dos, birthdays, and quiet hours. They come through the browser's push service, end-to-end encrypted.
+- **Offline first:** everything opens without a network, changes included; they sync when the phone is back online.
+- **Yours:** one container and one folder on your own server, nightly backups, no tracking, no account anywhere but Cloudflare.
+
+What it doesn't do: no calendar feed for other apps (ICS), no import from other organisers, no sign-in other than Cloudflare Access.
 
 ## Architecture
 
@@ -27,7 +31,12 @@ A self-hosted family organiser — shared calendars, lists and members across se
 browser/PWA ──► Cloudflare Access ──► Cloudflare Tunnel ──► familyhub container ──► /data (familyhub.db + media/)
 ```
 
+More in [docs/architecture.md](docs/architecture.md) (how it works, and why) and [docs/security.md](docs/security.md) (what protects your data, and what doesn't).
+
 ## Deploy
+
+You need a machine that runs Docker (a NAS will do), a domain managed by Cloudflare, and Cloudflare's free Zero Trust plan (up to 50 people who sign in).
+
 
 See **[docs/deployment.md](docs/deployment.md)** for the full Cloudflare and NAS setup. In short:
 
@@ -35,6 +44,7 @@ See **[docs/deployment.md](docs/deployment.md)** for the full Cloudflare and NAS
 mkdir familyhub && cd familyhub
 curl -O https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/docker-compose.yml
 curl -o .env https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/.env.example
+mkdir -m 700 data
 # fill in .env, then
 docker compose up -d
 ```
@@ -72,6 +82,7 @@ Other targets: `make generate` (after editing `api/openapi.yaml`), `make test`, 
 In dev mode, add the header `X-Dev-User: someone@example.com` to act as another user.
 
 End-to-end tests drive two users against a fresh dev server (empty data folder, `DEV_EMAIL=alice@example.com`): `cd web && pnpm exec playwright install chromium && pnpm test:e2e`.
+
 ### Develop with Docker only (Windows-friendly)
 
 Nothing to install but Docker: Go, Node, pnpm, make and gcc live in a dev image (`dev/Dockerfile`).
@@ -85,6 +96,10 @@ docker compose -f compose.dev.yml up serve   # API on http://localhost:8080, web
 The first run builds the image; Go and pnpm caches are kept in Docker volumes between runs. On Windows, clone the repo **inside WSL** (e.g. `\\wsl$\Ubuntu\home\you\FamilyHub`) rather than on `C:\`: file access and change detection are much faster there. If your WSL user isn't uid 1000, set `DEV_UID`/`DEV_GID` before the first build so generated files belong to you.
 
 VS Code (Dev Containers extension) and other dev-container tools can also open the repo directly in this environment through `.devcontainer/`.
+
+## Contributing
+
+Issues and pull requests are welcome, in English or French. [CLAUDE.md](CLAUDE.md) holds the rules of the code base, for people and coding agents alike. Please report security problems [privately](SECURITY.md).
 
 ## License
 

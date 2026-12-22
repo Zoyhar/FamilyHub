@@ -66,7 +66,7 @@ export const en = {
 	'role.admin': 'Admin',
 	'role.member': 'Member',
 	'kind.managed': 'Child profile',
-	'household.namePlaceholder': 'e.g. Thelen family',
+	'household.namePlaceholder': 'e.g. Martin family',
 	'household.rename': 'Rename',
 	'household.invite': 'Invite someone',
 	'household.inviteEmail': 'Email address',

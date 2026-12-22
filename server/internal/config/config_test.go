@@ -11,13 +11,13 @@ func env(m map[string]string) func(string) string {
 
 func TestLoadCloudflareAccess(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"FAMILYHUB_CF_ACCESS_TEAM_DOMAIN": "thelen",
+		"FAMILYHUB_CF_ACCESS_TEAM_DOMAIN": "myteam",
 		"FAMILYHUB_CF_ACCESS_AUD":         "aud123",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Auth.TeamDomain != "https://thelen.cloudflareaccess.com" {
+	if cfg.Auth.TeamDomain != "https://myteam.cloudflareaccess.com" {
 		t.Errorf("team domain = %q", cfg.Auth.TeamDomain)
 	}
 	if cfg.Backup != (Backup{Dir: "/data/backups", Keep: 14}) {
@@ -30,10 +30,10 @@ func TestLoadCloudflareAccess(t *testing.T) {
 
 func TestNormalizeTeamDomain(t *testing.T) {
 	for in, want := range map[string]string{
-		"thelen":                               "https://thelen.cloudflareaccess.com",
-		"thelen.cloudflareaccess.com":          "https://thelen.cloudflareaccess.com",
-		"https://thelen.cloudflareaccess.com/": "https://thelen.cloudflareaccess.com",
-		"https://login.thelen-family.be":       "https://login.thelen-family.be",
+		"myteam":                               "https://myteam.cloudflareaccess.com",
+		"myteam.cloudflareaccess.com":          "https://myteam.cloudflareaccess.com",
+		"https://myteam.cloudflareaccess.com/": "https://myteam.cloudflareaccess.com",
+		"https://login.example.com":            "https://login.example.com",
 		"":                                     "",
 	} {
 		if got := normalizeTeamDomain(in); got != want {
