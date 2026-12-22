@@ -20,6 +20,9 @@ func TestLoadCloudflareAccess(t *testing.T) {
 	if cfg.Auth.TeamDomain != "https://thelen.cloudflareaccess.com" {
 		t.Errorf("team domain = %q", cfg.Auth.TeamDomain)
 	}
+	if cfg.Backup != (Backup{Dir: "/data/backups", Keep: 14}) {
+		t.Errorf("backups = %+v", cfg.Backup)
+	}
 	if cfg.ListenAddr != ":8080" || cfg.DatabasePath() != "/data/familyhub.db" {
 		t.Errorf("defaults not applied: %+v", cfg)
 	}
@@ -49,6 +52,7 @@ func TestLoadErrors(t *testing.T) {
 		"dev without email":       {map[string]string{"FAMILYHUB_AUTH_MODE": "dev"}, "FAMILYHUB_DEV_USER_EMAIL"},
 		"bad log level":           {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_LOG_LEVEL": "loud"}, "FAMILYHUB_LOG_LEVEL"},
 		"google without key":      {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_PLACES": "google"}, "FAMILYHUB_GOOGLE_PLACES_KEY"},
+		"no backups kept":         {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_BACKUP_KEEP": "0"}, "FAMILYHUB_BACKUP_KEEP"},
 		"unknown places":          {map[string]string{"FAMILYHUB_AUTH_MODE": "dev", "FAMILYHUB_DEV_USER_EMAIL": "a@b.c", "FAMILYHUB_PLACES": "bing"}, "FAMILYHUB_PLACES"},
 	}
 	for name, tc := range tests {

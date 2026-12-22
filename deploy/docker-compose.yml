@@ -11,9 +11,12 @@ services:
       FAMILYHUB_CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD in .env}
       FAMILYHUB_LOG_LEVEL: ${FAMILYHUB_LOG_LEVEL:-info}
       FAMILYHUB_GOOGLE_PLACES_KEY: ${GOOGLE_PLACES_KEY:-}
+      FAMILYHUB_BACKUP_KEEP: ${FAMILYHUB_BACKUP_KEEP:-14}
       TZ: ${TZ:-Europe/Brussels}
     volumes:
       - ./data:/data
+      # Better: keep the nightly backups on another disk or a folder your NAS copies elsewhere.
+      # - /volume2/backups/familyhub:/data/backups
     # No published port: only cloudflared reaches the app, on the private network below.
     networks:
       - familyhub

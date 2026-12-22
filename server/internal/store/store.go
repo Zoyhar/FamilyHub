@@ -62,6 +62,25 @@ type migration struct {
 	name    string
 }
 
+// listMigrations returns the embedded migrations in the order they apply.
+func listMigrations() ([]migration, error) {
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	var migrations []migration
+	for _, e := range entries {
+		prefix, _, ok := strings.Cut(e.Name(), "_")
+		v, err := strconv.Atoi(prefix)
+		if !ok || err != nil {
+			return nil, fmt.Errorf("migration %q must be named NNNN_description.sql", e.Name())
+		}
+		migrations = append(migrations, migration{version: v, name: e.Name()})
+	}
+	sort.Slice(migrations, func(i, j int) bool { return migrations[i].version < migrations[j].version })
+	return migrations, nil
+}
+
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -70,21 +89,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	migrations, err := listMigrations()
 	if err != nil {
 		return err
 	}
-	var migrations []migration
-	for _, e := range entries {
-		prefix, _, ok := strings.Cut(e.Name(), "_")
-		v, err := strconv.Atoi(prefix)
-		if !ok || err != nil {
-			return fmt.Errorf("migration %q must be named NNNN_description.sql", e.Name())
-		}
-		migrations = append(migrations, migration{version: v, name: e.Name()})
-	}
-	sort.Slice(migrations, func(i, j int) bool { return migrations[i].version < migrations[j].version })
-
 	for _, m := range migrations {
 		var applied bool
 		if err := s.db.QueryRowContext(ctx,
