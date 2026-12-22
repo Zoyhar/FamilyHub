@@ -83,7 +83,7 @@
 			if (series.customAudience) Object.assign(fields, { customAudience: true, audience: series.audience });
 			await listSync.mutate(
 				{ type: 'updateEvent', targetId: series.id, rrule: splitRule(series.rrule!, series.start, setup.at!).before },
-				{ type: 'createEvent', targetId: target, ...fields }
+				{ type: 'createEvent', targetId: target, continuesEvent: series.id, ...fields }
 			);
 		}
 		await goto(`/calendar/event/${target}`, { replace: true });

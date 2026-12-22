@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: FamilyHub API
-  version: 0.7.0
+  version: 0.8.0
   license:
     name: MIT
 servers:
@@ -526,6 +526,103 @@ paths:
                 $ref: "#/components/schemas/SyncResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+
+  /notifications/settings:
+    get:
+      operationId: getNotificationSettings
+      summary: What the current user is notified about, and when.
+      responses:
+        "200":
+          description: The settings, defaults included.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+    put:
+      operationId: updateNotificationSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationSettings"
+      responses:
+        "200":
+          description: The saved settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /push/key:
+    get:
+      operationId: getPushKey
+      summary: The server's public key, which browsers need to subscribe to its notifications.
+      responses:
+        "200":
+          description: The key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [publicKey]
+                properties:
+                  publicKey:
+                    type: string
+
+  /push/subscriptions:
+    post:
+      operationId: savePushSubscription
+      summary: Sends the current user's notifications to this device too. Repeating it is harmless.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushSubscription"
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /push/subscriptions/remove:
+    post:
+      operationId: removePushSubscription
+      summary: Stops notifications on the device with this endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint:
+                  type: string
+      responses:
+        "204":
+          description: Removed, or never existed.
+
+  /push/test:
+    post:
+      operationId: testPush
+      summary: Sends a test notification to all of the current user's devices.
+      responses:
+        "200":
+          description: How many devices accepted it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: integer
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /places/suggestions:
     get:
@@ -1104,13 +1201,13 @@ components:
           description: Client-generated UUID; makes replays idempotent.
         type:
           type: string
-          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem, addComment, editComment, deleteComment, deletePhoto, createCalendar, updateCalendar, deleteCalendar, createEvent, updateEvent, deleteEvent, excludeOccurrence]
+          enum: [createList, updateList, deleteList, createItem, updateItem, deleteItem, reserveItem, unreserveItem, addComment, editComment, deleteComment, deletePhoto, createCalendar, updateCalendar, deleteCalendar, createEvent, updateEvent, deleteEvent, excludeOccurrence, setAlarms]
         targetId:
           type: string
           description: |
             The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
             photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
-            event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+            event (createEvent, updateEvent, deleteEvent, excludeOccurrence, setAlarms) or item (all others) id;
             client-generated on create.
         listId:
           type: string
@@ -1156,6 +1253,13 @@ components:
           items:
             type: string
           description: The people an event is for (user ids, child profiles included).
+        alarms:
+          $ref: "#/components/schemas/Alarms"
+        continuesEvent:
+          type: string
+          description: |
+            createEvent of the second half of a split series: the series it continues. Everyone's alarms are
+            copied from it, and people who already took part aren't told they were added.
         customAudience:
           type: boolean
           description: Events only. False uses the calendar's audience; true uses `audience` (creator only).
@@ -1413,7 +1517,7 @@ components:
 
     CalendarEvent:
       type: object
-      required: [id, calendarId, title, notes, location, start, end, allDay, timeZone, rrule, exdates, recurrenceOf, recurrenceId, participants, customAudience, audience, createdBy, updatedAt, canDelete, canShare, comments, photos]
+      required: [id, calendarId, title, notes, location, start, end, allDay, timeZone, rrule, exdates, recurrenceOf, recurrenceId, participants, customAudience, audience, createdBy, updatedAt, canDelete, canShare, comments, photos, alarms]
       properties:
         id:
           type: string
@@ -1468,6 +1572,8 @@ components:
           description: May change who sees it or move it to another calendar.
         place:
           $ref: "#/components/schemas/Place"
+        alarms:
+          $ref: "#/components/schemas/Alarms"
         comments:
           type: array
           description: Comments on this event, or on any occurrence of this series (see recurrenceId).
@@ -1477,6 +1583,45 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EventPhoto"
+
+    Alarms:
+      type: array
+      description: |
+        The current user's own alarms, in minutes before the event starts. An all-day event starts at midnight:
+        360 is the evening before at 18:00, and -540 the day itself at 9:00. Alarms of a repeating event
+        apply to all its occurrences.
+      maxItems: 5
+      items:
+        type: integer
+
+    NotificationSettings:
+      type: object
+      required: [added, quietFrom, quietTo]
+      properties:
+        added:
+          type: boolean
+          description: When someone adds the user, or a child they look after, to an event.
+        quietFrom:
+          type: string
+          nullable: true
+          description: '"HH:MM" in the user''s time zone; null, like quietTo, for no quiet hours. Alarms ignore them.'
+        quietTo:
+          type: string
+          nullable: true
+
+    PushSubscription:
+      type: object
+      required: [endpoint, p256dh, auth, timeZone]
+      properties:
+        endpoint:
+          type: string
+        p256dh:
+          type: string
+        auth:
+          type: string
+        timeZone:
+          type: string
+          description: The device's IANA zone; the latest one given sets the user's.
 
     Place:
       type: object

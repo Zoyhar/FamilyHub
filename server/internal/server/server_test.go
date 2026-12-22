@@ -23,6 +23,11 @@ import (
 
 type denyAll struct{}
 
+type fakeNotifier struct{}
+
+func (fakeNotifier) PublicKey() string                                  { return "public" }
+func (fakeNotifier) Test(context.Context, string, *string) (int, error) { return 2, nil }
+
 func (denyAll) Authenticate(*http.Request) (auth.Identity, error) {
 	return auth.Identity{}, auth.ErrUnauthenticated
 }
@@ -49,6 +54,7 @@ func newTestServerWithPlaces(t *testing.T, authn auth.Authenticator, p places.Pr
 		Store:         s,
 		Media:         m,
 		Places:        p,
+		Notifier:      fakeNotifier{},
 		Authenticator: authn,
 		WebUI:         fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}},
 	}))
@@ -429,5 +435,43 @@ func TestPlacesEndpoints(t *testing.T) {
 	down := newTestServerWithPlaces(t, dev, fakePlaces{fail: true})
 	if status, res := do(t, http.MethodGet, down.URL+"/api/v1/places/suggestions?q=hall", "", nil); status != http.StatusServiceUnavailable || res["code"] != "places_unavailable" {
 		t.Errorf("provider down: %d %v", status, res)
+	}
+}
+
+func TestPushEndpoints(t *testing.T) {
+	srv := newTestServer(t, auth.Dev{Email: "alice@example.com"})
+	url := srv.URL + "/api/v1"
+	if _, res := do(t, http.MethodGet, url+"/push/key", "", nil); res["publicKey"] != "public" {
+		t.Errorf("key: %v", res)
+	}
+	const good = `{"endpoint":"https://push.example.net/x","p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg","timeZone":"Europe/Brussels"}`
+	for name, tc := range map[string]struct {
+		body string
+		want int
+	}{
+		"valid":    {good, http.StatusNoContent},
+		"http":     {strings.Replace(good, "https", "http", 1), http.StatusBadRequest},
+		"bad key":  {strings.Replace(good, "BCVxsr7N", "AAAAAAAA", 1), http.StatusBadRequest},
+		"bad zone": {strings.Replace(good, "Europe/Brussels", "Mars", 1), http.StatusBadRequest},
+		"empty":    {`{}`, http.StatusBadRequest},
+	} {
+		if status, _ := do(t, http.MethodPost, url+"/push/subscriptions", tc.body, nil); status != tc.want {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+	if status, _ := do(t, http.MethodPost, url+"/push/subscriptions/remove", `{"endpoint":"https://push.example.net/x"}`, nil); status != http.StatusNoContent {
+		t.Errorf("remove: %d", status)
+	}
+	if status, res := do(t, http.MethodPost, url+"/push/test", "", nil); status != http.StatusOK || res["devices"] != 2.0 {
+		t.Errorf("test: %d %v", status, res)
+	}
+	if _, res := do(t, http.MethodGet, url+"/notifications/settings", "", nil); res["added"] != true || res["quietFrom"] != "22:00" {
+		t.Errorf("defaults: %v", res)
+	}
+	if _, res := do(t, http.MethodPut, url+"/notifications/settings", `{"added":false,"quietFrom":null,"quietTo":null}`, nil); res["added"] != false || res["quietFrom"] != nil {
+		t.Errorf("saved: %v", res)
+	}
+	if status, _ := do(t, http.MethodPut, url+"/notifications/settings", `{"added":true,"quietFrom":"22:00","quietTo":null}`, nil); status != http.StatusBadRequest {
+		t.Errorf("half quiet hours: %d", status)
 	}
 }

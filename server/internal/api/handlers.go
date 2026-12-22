@@ -38,6 +38,8 @@ type Server struct {
 	media      *media.Dir
 	places     places.Provider // nil: no address search
 	placeLimit *places.Limiter
+	notifier   Notifier
+	testLimit  *places.Limiter
 	version    string
 }
 
@@ -47,8 +49,11 @@ var _ StrictServerInterface = (*Server)(nil)
 // running through the provider's quota.
 const placesPerMinute = 30
 
-func NewServer(s *store.Store, m *media.Dir, p places.Provider, version string) *Server {
-	return &Server{store: s, media: m, places: p, placeLimit: places.NewLimiter(placesPerMinute), version: version}
+const testPushesPerMinute = 5
+
+func NewServer(s *store.Store, m *media.Dir, p places.Provider, n Notifier, version string) *Server {
+	return &Server{store: s, media: m, places: p, placeLimit: places.NewLimiter(placesPerMinute),
+		notifier: n, testLimit: places.NewLimiter(testPushesPerMinute), version: version}
 }
 
 func (s *Server) GetHealth(context.Context, GetHealthRequestObject) (GetHealthResponseObject, error) {

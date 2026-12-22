@@ -34,6 +34,7 @@ type Options struct {
 	Store         *store.Store
 	Media         *media.Dir
 	Places        places.Provider // nil: no address search
+	Notifier      api.Notifier
 	Authenticator auth.Authenticator
 	WebUI         fs.FS
 }
@@ -48,7 +49,7 @@ func New(o Options) http.Handler {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	}
 
-	strict := api.NewStrictHandlerWithOptions(api.NewServer(o.Store, o.Media, o.Places, o.Version), nil, api.StrictHTTPServerOptions{
+	strict := api.NewStrictHandlerWithOptions(api.NewServer(o.Store, o.Media, o.Places, o.Notifier, o.Version), nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: writeErr,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeDomainError(o.Logger, w, r, err)
@@ -196,7 +197,7 @@ func writeDomainError(logger *slog.Logger, w http.ResponseWriter, r *http.Reques
 	case errors.As(err, &invalidErr):
 		writeError(w, http.StatusBadRequest, "invalid_request", invalidErr.Message)
 	case errors.Is(err, places.ErrRateLimited):
-		writeError(w, http.StatusTooManyRequests, "too_many_requests", "too many searches, try again in a minute")
+		writeError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests, try again in a minute")
 	case errors.Is(err, places.ErrUnavailable):
 		logger.WarnContext(r.Context(), "address search failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "places_unavailable", "address search is unavailable")

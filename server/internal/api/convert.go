@@ -208,6 +208,7 @@ func fromMutation(m Mutation) store.Mutation {
 	out.RecurrenceOf, out.RecurrenceID = optional(m.RecurrenceOf), optional(m.RecurrenceId)
 	out.EventID = optional(m.EventId)
 	out.ClearPlace = m.ClearPlace != nil && *m.ClearPlace
+	out.Alarms, out.ContinuesEvent = m.Alarms, optional(m.ContinuesEvent)
 	if m.Place != nil {
 		out.Place = &store.Place{ID: m.Place.Id, Address: m.Place.Address, Lat: m.Place.Lat, Lng: m.Place.Lng}
 	}
@@ -298,6 +299,7 @@ func toSyncResponse(r store.SyncResult) SyncResponse {
 				Place:          toEventPlace(e.Place),
 				Comments:       toEventComments(e.Comments),
 				Photos:         toEventPhotos(e.Photos),
+				Alarms:         orEmpty(e.Alarms),
 			})
 		}
 		out.Calendars = append(out.Calendars, Calendar{

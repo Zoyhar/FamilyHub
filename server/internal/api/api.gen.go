@@ -126,6 +126,7 @@ const (
 	EditComment       MutationType = "editComment"
 	ExcludeOccurrence MutationType = "excludeOccurrence"
 	ReserveItem       MutationType = "reserveItem"
+	SetAlarms         MutationType = "setAlarms"
 	UnreserveItem     MutationType = "unreserveItem"
 	UpdateCalendar    MutationType = "updateCalendar"
 	UpdateEvent       MutationType = "updateEvent"
@@ -163,6 +164,8 @@ func (e MutationType) Valid() bool {
 	case ExcludeOccurrence:
 		return true
 	case ReserveItem:
+		return true
+	case SetAlarms:
 		return true
 	case UnreserveItem:
 		return true
@@ -443,6 +446,11 @@ func (e SuggestPlacesParamsLang) Valid() bool {
 // Accent The app's main colour.
 type Accent string
 
+// Alarms The current user's own alarms, in minutes before the event starts. An all-day event starts at midnight:
+// 360 is the evening before at 18:00, and -540 the day itself at 9:00. Alarms of a repeating event
+// apply to all its occurrences.
+type Alarms = []int
+
 // Audience Who can see something. Empty means only the person (and guardians).
 type Audience = []Principal
 
@@ -470,7 +478,11 @@ type Calendar struct {
 
 // CalendarEvent defines model for CalendarEvent.
 type CalendarEvent struct {
-	AllDay bool `json:"allDay"`
+	// Alarms The current user's own alarms, in minutes before the event starts. An all-day event starts at midnight:
+	// 360 is the evening before at 18:00, and -540 the day itself at 9:00. Alarms of a repeating event
+	// apply to all its occurrences.
+	Alarms Alarms `json:"alarms"`
+	AllDay bool   `json:"allDay"`
 
 	// Audience Who can see something. Empty means only the person (and guardians).
 	Audience   Audience `json:"audience"`
@@ -724,6 +736,10 @@ type MemberUpdate struct {
 
 // Mutation One change made on a device. Only the fields its type uses are read.
 type Mutation struct {
+	// Alarms The current user's own alarms, in minutes before the event starts. An all-day event starts at midnight:
+	// 360 is the evening before at 18:00, and -540 the day itself at 9:00. Alarms of a repeating event
+	// apply to all its occurrences.
+	Alarms     *Alarms                   `json:"alarms,omitempty"`
 	AllDay     *bool                     `json:"allDay,omitempty"`
 	AssigneeId nullable.Nullable[string] `json:"assigneeId,omitempty"`
 
@@ -739,6 +755,10 @@ type Mutation struct {
 
 	// Color Calendar colour, "#rrggbb".
 	Color *string `json:"color,omitempty"`
+
+	// ContinuesEvent createEvent of the second half of a split series: the series it continues. Everyone's alarms are
+	// copied from it, and people who already took part aren't told they were added.
+	ContinuesEvent *string `json:"continuesEvent,omitempty"`
 
 	// CustomAudience Events only. False uses the calendar's audience; true uses `audience` (creator only).
 	CustomAudience *bool `json:"customAudience,omitempty"`
@@ -791,7 +811,7 @@ type Mutation struct {
 
 	// TargetId The list (createList, updateList, deleteList), comment (addComment, editComment, deleteComment),
 	// photo (deletePhoto), calendar (createCalendar, updateCalendar, deleteCalendar),
-	// event (createEvent, updateEvent, deleteEvent, excludeOccurrence) or item (all others) id;
+	// event (createEvent, updateEvent, deleteEvent, excludeOccurrence, setAlarms) or item (all others) id;
 	// client-generated on create.
 	TargetId string  `json:"targetId"`
 	Text     *string `json:"text,omitempty"`
@@ -815,6 +835,16 @@ type MutationResult struct {
 
 // MutationResultStatus defines model for MutationResult.Status.
 type MutationResultStatus string
+
+// NotificationSettings defines model for NotificationSettings.
+type NotificationSettings struct {
+	// Added When someone adds the user, or a child they look after, to an event.
+	Added bool `json:"added"`
+
+	// QuietFrom "HH:MM" in the user's time zone; null, like quietTo, for no quiet hours. Alarms ignore them.
+	QuietFrom nullable.Nullable[string] `json:"quietFrom"`
+	QuietTo   nullable.Nullable[string] `json:"quietTo"`
+}
 
 // Person defines model for Person.
 type Person struct {
@@ -946,6 +976,16 @@ type ProfileUpdate struct {
 // ProfileUpdateLocale defines model for ProfileUpdate.Locale.
 type ProfileUpdateLocale string
 
+// PushSubscription defines model for PushSubscription.
+type PushSubscription struct {
+	Auth     string `json:"auth"`
+	Endpoint string `json:"endpoint"`
+	P256dh   string `json:"p256dh"`
+
+	// TimeZone The device's IANA zone; the latest one given sets the user's.
+	TimeZone string `json:"timeZone"`
+}
+
 // Ref defines model for Ref.
 type Ref struct {
 	Id   string `json:"id"`
@@ -1074,6 +1114,11 @@ type SuggestPlacesParams struct {
 // SuggestPlacesParamsLang defines parameters for SuggestPlaces.
 type SuggestPlacesParamsLang string
 
+// RemovePushSubscriptionJSONBody defines body for RemovePushSubscription for application/json ContentType.
+type RemovePushSubscriptionJSONBody struct {
+	Endpoint string `json:"endpoint"`
+}
+
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = GroupInput
 
@@ -1101,6 +1146,9 @@ type UpdateMemberJSONRequestBody = MemberUpdate
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = ProfileUpdate
 
+// UpdateNotificationSettingsJSONRequestBody defines body for UpdateNotificationSettings for application/json ContentType.
+type UpdateNotificationSettingsJSONRequestBody = NotificationSettings
+
 // UpdatePersonJSONRequestBody defines body for UpdatePerson for application/json ContentType.
 type UpdatePersonJSONRequestBody = ProfileUpdate
 
@@ -1112,6 +1160,12 @@ type SetRelationJSONRequestBody = RelationInput
 
 // UploadPhotoMultipartRequestBody defines body for UploadPhoto for multipart/form-data ContentType.
 type UploadPhotoMultipartRequestBody = PhotoUpload
+
+// SavePushSubscriptionJSONRequestBody defines body for SavePushSubscription for application/json ContentType.
+type SavePushSubscriptionJSONRequestBody = PushSubscription
+
+// RemovePushSubscriptionJSONRequestBody defines body for RemovePushSubscription for application/json ContentType.
+type RemovePushSubscriptionJSONRequestBody RemovePushSubscriptionJSONBody
 
 // SyncJSONRequestBody defines body for Sync for application/json ContentType.
 type SyncJSONRequestBody = SyncRequest
@@ -1184,6 +1238,12 @@ type ServerInterface interface {
 	// UpdateMe Update the current user's profile.
 	// (PATCH /me)
 	UpdateMe(w http.ResponseWriter, r *http.Request)
+	// GetNotificationSettings What the current user is notified about, and when.
+	// (GET /notifications/settings)
+	GetNotificationSettings(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /notifications/settings)
+	UpdateNotificationSettings(w http.ResponseWriter, r *http.Request)
 	// ListPeople Everyone sharing a household or group with the current user.
 	// (GET /people)
 	ListPeople(w http.ResponseWriter, r *http.Request)
@@ -1214,6 +1274,18 @@ type ServerInterface interface {
 	// SuggestPlaces Addresses matching what the user typed, for an event's place.
 	// (GET /places/suggestions)
 	SuggestPlaces(w http.ResponseWriter, r *http.Request, params SuggestPlacesParams)
+	// GetPushKey The server's public key, which browsers need to subscribe to its notifications.
+	// (GET /push/key)
+	GetPushKey(w http.ResponseWriter, r *http.Request)
+	// SavePushSubscription Sends the current user's notifications to this device too. Repeating it is harmless.
+	// (POST /push/subscriptions)
+	SavePushSubscription(w http.ResponseWriter, r *http.Request)
+	// RemovePushSubscription Stops notifications on the device with this endpoint.
+	// (POST /push/subscriptions/remove)
+	RemovePushSubscription(w http.ResponseWriter, r *http.Request)
+	// TestPush Sends a test notification to all of the current user's devices.
+	// (POST /push/test)
+	TestPush(w http.ResponseWriter, r *http.Request)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(w http.ResponseWriter, r *http.Request)
@@ -1731,6 +1803,34 @@ func (siw *ServerInterfaceWrapper) UpdateMe(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetNotificationSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetNotificationSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNotificationSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateNotificationSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateNotificationSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateNotificationSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPeople operation middleware
 func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Request) {
 
@@ -2061,6 +2161,62 @@ func (siw *ServerInterfaceWrapper) SuggestPlaces(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetPushKey operation middleware
+func (siw *ServerInterfaceWrapper) GetPushKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPushKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SavePushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) SavePushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SavePushSubscription(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemovePushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) RemovePushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemovePushSubscription(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestPush operation middleware
+func (siw *ServerInterfaceWrapper) TestPush(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestPush(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Sync operation middleware
 func (siw *ServerInterfaceWrapper) Sync(w http.ResponseWriter, r *http.Request) {
 
@@ -2224,6 +2380,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/people/{personId}/relation", wrapper.SetRelation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{personId}/guardians", wrapper.AddGuardian)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sync", wrapper.Sync)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/notifications/settings", wrapper.GetNotificationSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/notifications/settings", wrapper.UpdateNotificationSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/push/key", wrapper.GetPushKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/push/subscriptions", wrapper.SavePushSubscription)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/push/subscriptions/remove", wrapper.RemovePushSubscription)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/push/test", wrapper.TestPush)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/places/suggestions", wrapper.SuggestPlaces)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/places/details", wrapper.PlaceDetails)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/photos/{photoId}", wrapper.GetPhoto)
@@ -3264,6 +3426,63 @@ func (response UpdateMe401JSONResponse) VisitUpdateMeResponse(w http.ResponseWri
 	return err
 }
 
+type GetNotificationSettingsRequestObject struct {
+}
+
+type GetNotificationSettingsResponseObject interface {
+	VisitGetNotificationSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetNotificationSettings200JSONResponse NotificationSettings
+
+func (response GetNotificationSettings200JSONResponse) VisitGetNotificationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateNotificationSettingsRequestObject struct {
+	Body *UpdateNotificationSettingsJSONRequestBody
+}
+
+type UpdateNotificationSettingsResponseObject interface {
+	VisitUpdateNotificationSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateNotificationSettings200JSONResponse NotificationSettings
+
+func (response UpdateNotificationSettings200JSONResponse) VisitUpdateNotificationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateNotificationSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateNotificationSettings400JSONResponse) VisitUpdateNotificationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPeopleRequestObject struct {
 }
 
@@ -3768,6 +3987,112 @@ func (response SuggestPlaces503JSONResponse) VisitSuggestPlacesResponse(w http.R
 	return err
 }
 
+type GetPushKeyRequestObject struct {
+}
+
+type GetPushKeyResponseObject interface {
+	VisitGetPushKeyResponse(w http.ResponseWriter) error
+}
+
+type GetPushKey200JSONResponse struct {
+	PublicKey string `json:"publicKey"`
+}
+
+func (response GetPushKey200JSONResponse) VisitGetPushKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SavePushSubscriptionRequestObject struct {
+	Body *SavePushSubscriptionJSONRequestBody
+}
+
+type SavePushSubscriptionResponseObject interface {
+	VisitSavePushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type SavePushSubscription204Response struct {
+}
+
+func (response SavePushSubscription204Response) VisitSavePushSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SavePushSubscription400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SavePushSubscription400JSONResponse) VisitSavePushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePushSubscriptionRequestObject struct {
+	Body *RemovePushSubscriptionJSONRequestBody
+}
+
+type RemovePushSubscriptionResponseObject interface {
+	VisitRemovePushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type RemovePushSubscription204Response struct {
+}
+
+func (response RemovePushSubscription204Response) VisitRemovePushSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TestPushRequestObject struct {
+}
+
+type TestPushResponseObject interface {
+	VisitTestPushResponse(w http.ResponseWriter) error
+}
+
+type TestPush200JSONResponse struct {
+	Devices int `json:"devices"`
+}
+
+func (response TestPush200JSONResponse) VisitTestPushResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestPush429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TestPush429JSONResponse) VisitTestPushResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SyncRequestObject struct {
 	Body *SyncJSONRequestBody
 }
@@ -3872,6 +4197,12 @@ type StrictServerInterface interface {
 	// UpdateMe Update the current user's profile.
 	// (PATCH /me)
 	UpdateMe(ctx context.Context, request UpdateMeRequestObject) (UpdateMeResponseObject, error)
+	// GetNotificationSettings What the current user is notified about, and when.
+	// (GET /notifications/settings)
+	GetNotificationSettings(ctx context.Context, request GetNotificationSettingsRequestObject) (GetNotificationSettingsResponseObject, error)
+
+	// (PUT /notifications/settings)
+	UpdateNotificationSettings(ctx context.Context, request UpdateNotificationSettingsRequestObject) (UpdateNotificationSettingsResponseObject, error)
 	// ListPeople Everyone sharing a household or group with the current user.
 	// (GET /people)
 	ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error)
@@ -3902,6 +4233,18 @@ type StrictServerInterface interface {
 	// SuggestPlaces Addresses matching what the user typed, for an event's place.
 	// (GET /places/suggestions)
 	SuggestPlaces(ctx context.Context, request SuggestPlacesRequestObject) (SuggestPlacesResponseObject, error)
+	// GetPushKey The server's public key, which browsers need to subscribe to its notifications.
+	// (GET /push/key)
+	GetPushKey(ctx context.Context, request GetPushKeyRequestObject) (GetPushKeyResponseObject, error)
+	// SavePushSubscription Sends the current user's notifications to this device too. Repeating it is harmless.
+	// (POST /push/subscriptions)
+	SavePushSubscription(ctx context.Context, request SavePushSubscriptionRequestObject) (SavePushSubscriptionResponseObject, error)
+	// RemovePushSubscription Stops notifications on the device with this endpoint.
+	// (POST /push/subscriptions/remove)
+	RemovePushSubscription(ctx context.Context, request RemovePushSubscriptionRequestObject) (RemovePushSubscriptionResponseObject, error)
+	// TestPush Sends a test notification to all of the current user's devices.
+	// (POST /push/test)
+	TestPush(ctx context.Context, request TestPushRequestObject) (TestPushResponseObject, error)
 	// Sync Apply queued list changes, then return every visible list that changed since the client's versions.
 	// (POST /sync)
 	Sync(ctx context.Context, request SyncRequestObject) (SyncResponseObject, error)
@@ -4571,6 +4914,61 @@ func (sh *strictHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetNotificationSettings operation middleware
+func (sh *strictHandler) GetNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetNotificationSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetNotificationSettings(ctx, request.(GetNotificationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNotificationSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNotificationSettingsResponseObject); ok {
+		if err := validResponse.VisitGetNotificationSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateNotificationSettings operation middleware
+func (sh *strictHandler) UpdateNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateNotificationSettingsRequestObject
+
+	var body UpdateNotificationSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateNotificationSettings(ctx, request.(UpdateNotificationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateNotificationSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateNotificationSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateNotificationSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListPeople operation middleware
 func (sh *strictHandler) ListPeople(w http.ResponseWriter, r *http.Request) {
 	var request ListPeopleRequestObject
@@ -4851,6 +5249,116 @@ func (sh *strictHandler) SuggestPlaces(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuggestPlacesResponseObject); ok {
 		if err := validResponse.VisitSuggestPlacesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPushKey operation middleware
+func (sh *strictHandler) GetPushKey(w http.ResponseWriter, r *http.Request) {
+	var request GetPushKeyRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPushKey(ctx, request.(GetPushKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPushKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPushKeyResponseObject); ok {
+		if err := validResponse.VisitGetPushKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SavePushSubscription operation middleware
+func (sh *strictHandler) SavePushSubscription(w http.ResponseWriter, r *http.Request) {
+	var request SavePushSubscriptionRequestObject
+
+	var body SavePushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SavePushSubscription(ctx, request.(SavePushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SavePushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SavePushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitSavePushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemovePushSubscription operation middleware
+func (sh *strictHandler) RemovePushSubscription(w http.ResponseWriter, r *http.Request) {
+	var request RemovePushSubscriptionRequestObject
+
+	var body RemovePushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemovePushSubscription(ctx, request.(RemovePushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemovePushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemovePushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitRemovePushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestPush operation middleware
+func (sh *strictHandler) TestPush(w http.ResponseWriter, r *http.Request) {
+	var request TestPushRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestPush(ctx, request.(TestPushRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestPush")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestPushResponseObject); ok {
+		if err := validResponse.VisitTestPushResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

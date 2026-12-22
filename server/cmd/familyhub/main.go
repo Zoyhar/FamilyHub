@@ -15,16 +15,24 @@ import (
 	"github.com/Zoyhar/FamilyHub/server/internal/auth"
 	"github.com/Zoyhar/FamilyHub/server/internal/config"
 	"github.com/Zoyhar/FamilyHub/server/internal/media"
+	"github.com/Zoyhar/FamilyHub/server/internal/notify"
 	"github.com/Zoyhar/FamilyHub/server/internal/places"
 	"github.com/Zoyhar/FamilyHub/server/internal/server"
 	"github.com/Zoyhar/FamilyHub/server/internal/store"
+	"github.com/Zoyhar/FamilyHub/server/internal/webpush"
 	"github.com/Zoyhar/FamilyHub/server/internal/webui"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const mediaSweepInterval = 10 * time.Minute
+const (
+	mediaSweepInterval = 10 * time.Minute
+	notifyInterval     = 20 * time.Second
+
+	// pushContact tells push services who runs the software sending to them; Apple requires a valid address.
+	pushContact = "https://github.com/Zoyhar/FamilyHub"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -62,6 +70,17 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	go photos.Sweep(ctx, st, mediaSweepInterval, logger)
 
+	pushKey, err := st.ServerKey(ctx, "push", webpush.NewKey)
+	if err != nil {
+		return fmt.Errorf("push key: %w", err)
+	}
+	sender, err := webpush.NewSender(pushKey, pushContact)
+	if err != nil {
+		return err
+	}
+	notifier := notify.New(st, sender, logger)
+	go notifier.Run(ctx, notifyInterval)
+
 	var authn auth.Authenticator
 	switch cfg.Auth.Mode {
 	case config.AuthModeDev:
@@ -79,6 +98,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 			Store:         st,
 			Media:         photos,
 			Places:        placesProvider(cfg.Places),
+			Notifier:      notifier,
 			Authenticator: authn,
 			WebUI:         webui.Embedded(),
 		}),

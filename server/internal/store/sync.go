@@ -51,6 +51,8 @@ type Mutation struct {
 	RecurrenceID   string
 	Place          *Place
 	ClearPlace     bool
+	Alarms         *[]int
+	ContinuesEvent string
 	Kind           string
 	RecipientID    string
 	Title          *string
@@ -284,6 +286,8 @@ func (s *Store) applyMutation(ctx context.Context, tx *sql.Tx, actor string, m M
 		return s.deleteEvent(ctx, tx, actor, m.TargetID)
 	case MutationExcludeOccurrence:
 		return s.excludeOccurrence(ctx, tx, actor, m)
+	case MutationSetAlarms:
+		return s.setAlarms(ctx, tx, actor, m)
 	}
 	return invalid("unknown mutation type")
 }

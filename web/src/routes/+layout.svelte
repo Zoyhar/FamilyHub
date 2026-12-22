@@ -4,6 +4,8 @@
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
+	import { goto } from '$app/navigation';
+	import { push } from '#lib/push.svelte.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import BottomNav from '#lib/components/BottomNav.svelte';
 	import StatusBanner from '#lib/components/StatusBanner.svelte';
@@ -21,12 +23,28 @@
 		if (session.me) listSync.start(session.me.id);
 	});
 
+	// Once per person signed in: the device may have belonged to someone else before.
+	const userId = $derived(session.status === 'ready' ? session.me?.id : undefined);
+	$effect(() => {
+		if (userId) void push.refresh();
+	});
+
+	// From the service worker, when a notification is tapped.
+	function onMessage(event: MessageEvent) {
+		if (event.data === 'sync') void listSync.sync();
+		else if (typeof event.data?.open === 'string' && event.data.open.startsWith('/')) void goto(event.data.open);
+	}
+
 	onMount(() => {
 		pwa.init();
+		navigator.serviceWorker?.addEventListener('message', onMessage);
 		session.load();
 		const reload = () => session.load();
 		window.addEventListener('online', reload);
-		return () => window.removeEventListener('online', reload);
+		return () => {
+			window.removeEventListener('online', reload);
+			navigator.serviceWorker?.removeEventListener('message', onMessage);
+		};
 	});
 </script>
 

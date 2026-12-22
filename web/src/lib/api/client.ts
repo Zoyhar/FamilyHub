@@ -23,6 +23,7 @@ export type UploadedPhoto = Schemas['UploadedPhoto'];
 export type Place = Schemas['Place'];
 export type PlaceSuggestion = Schemas['PlaceSuggestion'];
 export type PlaceSuggestions = Schemas['PlaceSuggestions'];
+export type NotificationSettings = Schemas['NotificationSettings'];
 
 const BASE = '/api/v1';
 const CACHE_FAMILY = 'familyhub.cache';
@@ -179,6 +180,13 @@ export const api = {
 		request<PlaceSuggestions>('GET', `/places/suggestions?${new URLSearchParams({ q, session, lang })}`),
 	placeDetails: (id: string, session: string, lang: string) =>
 		request<Place>('GET', `/places/details?${new URLSearchParams({ id, session, lang })}`),
+
+	getNotificationSettings: () => cachedGet<NotificationSettings>('/notifications/settings'),
+	updateNotificationSettings: (s: NotificationSettings) => request<NotificationSettings>('PUT', '/notifications/settings', s),
+	pushKey: () => request<{ publicKey: string }>('GET', '/push/key'),
+	savePush: (s: Schemas['PushSubscription']) => request<void>('POST', '/push/subscriptions', s),
+	removePush: (endpoint: string) => request<void>('POST', '/push/subscriptions/remove', { endpoint }),
+	testPush: () => request<{ devices: number }>('POST', '/push/test'),
 
 	sync: (body: SyncRequest) => request<SyncResponse>('POST', '/sync', body),
 
