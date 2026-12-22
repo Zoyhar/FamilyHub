@@ -468,10 +468,11 @@ func TestPushEndpoints(t *testing.T) {
 	if _, res := do(t, http.MethodGet, url+"/notifications/settings", "", nil); res["added"] != true || res["quietFrom"] != "22:00" {
 		t.Errorf("defaults: %v", res)
 	}
-	if _, res := do(t, http.MethodPut, url+"/notifications/settings", `{"added":false,"quietFrom":null,"quietTo":null}`, nil); res["added"] != false || res["quietFrom"] != nil {
+	if _, res := do(t, http.MethodPut, url+"/notifications/settings", `{"added":false,"changed":true,"todos":false,"birthdays":true,"birthdayDaysBefore":3,"morningAt":"08:30","quietFrom":null,"quietTo":null}`, nil); res["added"] != false ||
+		res["quietFrom"] != nil || res["todos"] != false || res["birthdayDaysBefore"] != 3.0 || res["morningAt"] != "08:30" {
 		t.Errorf("saved: %v", res)
 	}
-	if status, _ := do(t, http.MethodPut, url+"/notifications/settings", `{"added":true,"quietFrom":"22:00","quietTo":null}`, nil); status != http.StatusBadRequest {
+	if status, _ := do(t, http.MethodPut, url+"/notifications/settings", `{"added":true,"changed":true,"todos":false,"birthdays":true,"birthdayDaysBefore":3,"morningAt":"08:30","quietFrom":"22:00","quietTo":null}`, nil); status != http.StatusBadRequest {
 		t.Errorf("half quiet hours: %d", status)
 	}
 }

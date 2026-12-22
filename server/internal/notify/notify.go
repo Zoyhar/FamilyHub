@@ -21,6 +21,7 @@ const (
 // Store is the part of the database the notifier needs.
 type Store interface {
 	QueueAlarms(ctx context.Context) error
+	QueueMorning(ctx context.Context) error
 	DueNotifications(ctx context.Context) ([]store.Notification, error)
 	NotificationSent(ctx context.Context, key string) error
 	NotificationFailed(ctx context.Context, key string) error
@@ -63,8 +64,8 @@ func (n *Notifier) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (n *Notifier) tick(ctx context.Context) error {
-	// An alarm that can't be computed must not hold back what is already queued.
-	queueErr := n.store.QueueAlarms(ctx)
+	// What can't be computed must not hold back the rest.
+	queueErr := errors.Join(n.store.QueueAlarms(ctx), n.store.QueueMorning(ctx))
 	due, err := n.store.DueNotifications(ctx)
 	if err != nil {
 		return errors.Join(queueErr, err)

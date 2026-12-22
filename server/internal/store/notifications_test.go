@@ -37,6 +37,9 @@ func (f *family) ring(t *testing.T, at string) []Notification {
 	if err := f.s.QueueAlarms(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.s.QueueMorning(ctx); err != nil {
+		t.Fatal(err)
+	}
 	out := must[[]Notification](t)(f.s.DueNotifications(ctx))
 	for _, n := range out {
 		if err := f.s.NotificationSent(ctx, n.Key); err != nil {
@@ -162,7 +165,7 @@ func TestSplitSeriesKeepsAlarms(t *testing.T) {
 		mut(MutationUpdateEvent, judo, repeating("FREQ=WEEKLY;UNTIL=20270329T182900Z")),
 		mut(MutationCreateEvent, id.New(), inCalendar(cal), withTitle("Judo"), at("2027-03-30T17:00", "2027-03-30T18:00"),
 			repeating("FREQ=WEEKLY"), forPeople(f.bob.ID), func(m *Mutation) { m.ContinuesEvent = judo }))
-	f.wantRing(t, "2027-03-01T12:10")
+	f.wantRing(t, "2027-03-01T12:10", "2027-03-30T17:00") // half past six became five
 	f.wantRing(t, "2027-03-30T16:30", "2027-03-30T17:00")
 }
 
@@ -204,7 +207,7 @@ func TestAddedToAnEvent(t *testing.T) {
 	f.syncApplied(t, f.bob, mut(MutationDeleteEvent, gone))
 	f.newEvent(t, f.bob, cal, at("2027-02-01T15:00", "2027-02-01T18:00"), forPeople(f.alice.ID))
 	f.wantRing(t, "2027-03-02T09:00")
-	must[NotificationSettings](t)(f.s.UpdateNotificationSettings(ctx, f.alice.ID, NotificationSettings{Added: false}))
+	must[NotificationSettings](t)(f.s.UpdateNotificationSettings(ctx, f.alice.ID, NotificationSettings{Added: false, Morning: "09:00"}))
 	f.newEvent(t, f.bob, cal, at("2027-03-22T15:00", "2027-03-22T18:00"), forPeople(f.alice.ID))
 	f.wantRing(t, "2027-03-02T10:00")
 }
@@ -323,6 +326,7 @@ func TestHowLongAlarmsWait(t *testing.T) {
 		if len(got) != 1 || got[0].Expires.In(loc).Format("2006-01-02T15:04") != tc.expiry {
 			t.Errorf("%s: %+v, want until %s", tc.name, got, tc.expiry)
 		}
+		f.syncApplied(t, f.bob, mut(MutationSetAlarms, event, withAlarms())) // or he hears it is cancelled
 		f.syncApplied(t, f.alice, mut(MutationDeleteEvent, event))
 	}
 }

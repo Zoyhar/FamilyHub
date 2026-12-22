@@ -31,9 +31,9 @@ const (
 	alarmGrace = 15 * time.Minute
 	// A phone that was offline still gets an alarm until this long before the next one takes over.
 	alarmHandover = 30 * time.Minute
-	// Edits made right after adding someone reach them in one notification.
-	addedDelay  = time.Minute
-	addedExpiry = 24 * time.Hour
+	// Edits made in quick succession reach people in one notification.
+	announceDelay  = time.Minute
+	announceExpiry = 24 * time.Hour
 
 	maxAttempts           = 6
 	notificationRetention = 60 * 24 * time.Hour
@@ -116,7 +116,9 @@ func pushSubscriptions(ctx context.Context, q querier, user string) ([]PushSubsc
 // --- Settings --------------------------------------------------------------------------------------
 
 type NotificationSettings struct {
-	Added bool
+	Added, Changed, Todos, Birthdays bool
+	BirthdayDays                     int    // an early reminder this many days before, 0 for none
+	Morning                          string // "HH:MM" in TimeZone, for birthdays and to-dos due that day
 	// QuietFrom and QuietTo are "HH:MM" in TimeZone, both nil for no quiet hours.
 	QuietFrom, QuietTo *string
 	TimeZone           string // set by the user's devices
@@ -128,22 +130,35 @@ func (s *Store) NotificationSettings(ctx context.Context, user string) (Notifica
 
 func notificationSettings(ctx context.Context, q querier, user string) (NotificationSettings, error) {
 	from, to := "22:00", "07:00"
-	n := NotificationSettings{Added: true, QuietFrom: &from, QuietTo: &to, TimeZone: "Europe/Brussels"}
-	err := q.QueryRowContext(ctx, `SELECT added, quiet_from, quiet_to, time_zone FROM notification_settings WHERE user_id = ?`, user).
-		Scan(&n.Added, &n.QuietFrom, &n.QuietTo, &n.TimeZone)
+	n := NotificationSettings{Added: true, Changed: true, Todos: true, Birthdays: true, BirthdayDays: 7, Morning: "09:00",
+		QuietFrom: &from, QuietTo: &to, TimeZone: "Europe/Brussels"}
+	err := q.QueryRowContext(ctx, `SELECT added, changed, todos, birthdays, birthday_days, morning, quiet_from, quiet_to, time_zone
+		FROM notification_settings WHERE user_id = ?`, user).
+		Scan(&n.Added, &n.Changed, &n.Todos, &n.Birthdays, &n.BirthdayDays, &n.Morning, &n.QuietFrom, &n.QuietTo, &n.TimeZone)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
 	return n, err
 }
 
+func validClock(v string) bool {
+	_, err := time.Parse(clockLayout, v)
+	return err == nil && len(v) == len(clockLayout)
+}
+
 func (s *Store) UpdateNotificationSettings(ctx context.Context, actor string, n NotificationSettings) (NotificationSettings, error) {
+	if !validClock(n.Morning) {
+		return NotificationSettings{}, invalid("morningAt must be HH:MM")
+	}
+	if n.BirthdayDays < 0 || n.BirthdayDays > maxBirthdayDays {
+		return NotificationSettings{}, invalid("birthdayDaysBefore must be 0 to 30")
+	}
 	if (n.QuietFrom == nil) != (n.QuietTo == nil) {
 		return NotificationSettings{}, invalid("quietFrom and quietTo go together")
 	}
 	if n.QuietFrom != nil {
 		for _, v := range []string{*n.QuietFrom, *n.QuietTo} {
-			if _, err := time.Parse(clockLayout, v); err != nil || len(v) != len(clockLayout) {
+			if !validClock(v) {
 				return NotificationSettings{}, invalid("quiet hours must be HH:MM")
 			}
 		}
@@ -151,12 +166,29 @@ func (s *Store) UpdateNotificationSettings(ctx context.Context, actor string, n 
 			return NotificationSettings{}, invalid("quiet hours must start and end at different times")
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO notification_settings (user_id, added, quiet_from, quiet_to) VALUES (?, ?, ?, ?)
-		ON CONFLICT (user_id) DO UPDATE SET added = excluded.added, quiet_from = excluded.quiet_from, quiet_to = excluded.quiet_to`,
-		actor, n.Added, n.QuietFrom, n.QuietTo); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO notification_settings
+		(user_id, added, changed, todos, birthdays, birthday_days, morning, quiet_from, quiet_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET added = excluded.added, changed = excluded.changed, todos = excluded.todos,
+		birthdays = excluded.birthdays, birthday_days = excluded.birthday_days, morning = excluded.morning,
+		quiet_from = excluded.quiet_from, quiet_to = excluded.quiet_to`,
+		actor, n.Added, n.Changed, n.Todos, n.Birthdays, n.BirthdayDays, n.Morning, n.QuietFrom, n.QuietTo); err != nil {
 		return NotificationSettings{}, err
 	}
 	return s.NotificationSettings(ctx, actor)
+}
+
+func (n NotificationSettings) wants(kind string) bool {
+	switch kind {
+	case NotifyAdded:
+		return n.Added
+	case NotifyChanged, NotifyCancelled:
+		return n.Changed
+	case NotifyAssigned, NotifyDue:
+		return n.Todos
+	case NotifyBirthday:
+		return n.Birthdays
+	}
+	return true
 }
 
 // quietUntil returns when the quiet hours holding at end, or false outside them.
@@ -377,7 +409,7 @@ func (s *Store) QueueAlarms(ctx context.Context) error {
 					expires = due.Add(alarmHandover) // "when it starts"
 				}
 				key := strings.Join([]string{NotifyAlarm, a.user, o.row, o.wall, fmt.Sprint(a.minutes)}, "|")
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notifications (dedupe, user_id, kind, event_id, start_at, due_at, expires_at)
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notifications (dedupe, user_id, kind, subject_id, start_at, due_at, expires_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?)`, key, a.user, NotifyAlarm, o.row, o.wall, due.UTC().Format(timeLayout),
 					expires.UTC().Format(timeLayout)); err != nil {
 					return err
@@ -470,8 +502,8 @@ func startsBetween(events []alarmEvent, from, to time.Time) []eventStart {
 	return out
 }
 
-// nextStart is the first start after now of an event, or "" when it is over.
-func nextStart(events []alarmEvent, now time.Time) string {
+// nextStart is the first start after now of an event; its wall is "" when the event is over.
+func nextStart(events []alarmEvent, now time.Time) eventStart {
 	var best eventStart
 	for _, e := range events {
 		start, err := recur.ParseWall(e.start, e.allDay)
@@ -503,7 +535,7 @@ func nextStart(events []alarmEvent, now time.Time) string {
 			}
 		}
 	}
-	return best.wall
+	return best
 }
 
 // --- "Added to an event" -----------------------------------------------------------------------------
@@ -526,30 +558,13 @@ func (s *Store) queueAdded(ctx context.Context, tx *sql.Tx, actor, eventID strin
 	if err != nil {
 		return err
 	}
-	now := s.now()
 	for _, p := range current {
 		if slices.Contains(previous, p) {
 			continue
 		}
-		// A person with an account hears it themselves; a child profile's guardians hear it for them.
-		tell, err := refs(ctx, tx, `SELECT id, '' FROM users WHERE id = ?1 AND kind = 'full'
-			UNION SELECT g.guardian_id, '' FROM guardians g JOIN users u ON u.id = g.child_id WHERE g.child_id = ?1 AND u.kind = 'managed'`, p)
-		if err != nil {
+		// Added, removed and added again: one more notification, unless the first still waits.
+		if err := s.announceTo(ctx, tx, p, announcement{kind: NotifyAdded, subject: eventID, actor: actor}); err != nil {
 			return err
-		}
-		for _, to := range tell {
-			if to.ID == actor {
-				continue
-			}
-			key := strings.Join([]string{NotifyAdded, to.ID, eventID, p}, "|")
-			// Added, removed and added again: one more notification, unless the first still waits.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (dedupe, user_id, kind, event_id, actor_id, about_id, due_at, expires_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe) DO UPDATE SET actor_id = excluded.actor_id,
-				due_at = excluded.due_at, expires_at = excluded.expires_at, attempts = 0, done_at = NULL`,
-				key, to.ID, NotifyAdded, eventID, actor, p, now.Add(addedDelay).Format(timeLayout),
-				now.Add(addedExpiry).Format(timeLayout)); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -567,20 +582,28 @@ type Notification struct {
 	Expires time.Time
 	Devices []PushSubscription
 
-	EventID   string
-	SeriesID  string
-	Title     string
-	Location  string
-	StartWall string // of the occurrence concerned, in EventZone
-	EventZone string
+	SubjectID string // an event, a list item or a person
+	Title     string // of the event, the to-do's text or the person's name
+	StartWall string // of the occurrence concerned, in EventZone; or the day of the to-do or birthday, "" if none
 	AllDay    bool
-	Repeats   bool
-	Actor     string // display name of who added them
+	Actor     string // display name of who did it
 	About     string // display name of the child concerned, "" for the user themselves
-	HasAlarms bool
+
+	// Events
+	SeriesID                  string
+	Location                  string
+	EndWall                   string // set when TimeChanged or PlaceChanged
+	EventZone                 string
+	Repeats                   bool
+	HasAlarms                 bool
+	TimeChanged, PlaceChanged bool
+	Following                 bool // cancelled together with the later dates
+
+	ListID, ListTitle string // to-dos
+	Turns             int    // birthdays: the age reached
 }
 
-// DueNotifications returns what must be sent now. What no longer matters is dropped: the event is gone, over or
+// DueNotifications returns what must be sent now. What no longer matters is dropped: its subject is gone, over or
 // hidden from the user, or the kind is switched off. Quiet hours postpone all but alarms.
 // Devices may be empty: the caller reports that nobody could be reached.
 func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
@@ -589,11 +612,11 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		out = nil
 		type row struct {
-			n                   Notification
-			start, actor, about sql.NullString
-			expires             string
+			n                             Notification
+			start, actor, about, previous sql.NullString
+			expires                       string
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT dedupe, user_id, kind, event_id, start_at, actor_id, about_id, expires_at FROM notifications
+		rows, err := tx.QueryContext(ctx, `SELECT dedupe, user_id, kind, subject_id, start_at, actor_id, about_id, previous, expires_at FROM notifications
 			WHERE done_at IS NULL AND due_at <= ? ORDER BY due_at LIMIT 200`, now.Format(timeLayout))
 		if err != nil {
 			return err
@@ -601,7 +624,7 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 		var due []row
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.n.Key, &r.n.UserID, &r.n.Kind, &r.n.EventID, &r.start, &r.actor, &r.about, &r.expires); err != nil {
+			if err := rows.Scan(&r.n.Key, &r.n.UserID, &r.n.Kind, &r.n.SubjectID, &r.start, &r.actor, &r.about, &r.previous, &r.expires); err != nil {
 				rows.Close()
 				return err
 			}
@@ -625,7 +648,7 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 			if n.Devices, err = pushSubscriptions(ctx, tx, n.UserID); err != nil {
 				return err
 			}
-			drop := !now.Before(n.Expires) || (n.Kind == NotifyAdded && !settings.Added)
+			drop := !now.Before(n.Expires) || !settings.wants(n.Kind)
 			if !drop && n.Kind != NotifyAlarm {
 				if until, quiet := settings.quietUntil(now); quiet {
 					if _, err := tx.ExecContext(ctx, `UPDATE notifications SET due_at = ? WHERE dedupe = ?`,
@@ -636,7 +659,21 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 				}
 			}
 			if !drop {
-				ok, err := describeEvent(ctx, tx, &n, now, r.start.String, r.actor.String, r.about.String)
+				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(locale, '') FROM users WHERE id = ?`, n.UserID).Scan(&n.Locale); err != nil {
+					return err
+				}
+				n.StartWall = r.start.String
+				var ok bool
+				switch n.Kind {
+				case NotifyCancelled:
+					ok, err = s.describeCancelled(ctx, tx, &n, r.actor.String, r.previous.String)
+				case NotifyBirthday:
+					ok, err = describeBirthday(ctx, tx, &n)
+				case NotifyAssigned, NotifyDue:
+					ok, err = describeTodo(ctx, tx, &n, r.actor.String, r.about.String)
+				default:
+					ok, err = describeEvent(ctx, tx, &n, now, r.actor.String, r.about.String, r.previous.String)
+				}
 				if err != nil {
 					return err
 				}
@@ -656,43 +693,43 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 }
 
 // describeEvent fills in the event as the user sees it now; false when there is nothing left to tell.
-func describeEvent(ctx context.Context, tx *sql.Tx, n *Notification, now time.Time, start, actor, about string) (bool, error) {
-	var rrule, locale sql.NullString
+func describeEvent(ctx context.Context, tx *sql.Tx, n *Notification, now time.Time, actor, about, previous string) (bool, error) {
+	var rrule sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT m.id, e.title, e.location, e.time_zone, e.all_day, m.rrule,
-		(SELECT locale FROM users WHERE id = ?1), EXISTS (SELECT 1 FROM event_alarms a WHERE a.event_id = m.id AND a.user_id = ?1)`+
-		eventFromSQL+`WHERE e.id = ?2 AND `+eventVisibleSQL, n.UserID, n.EventID).
-		Scan(&n.SeriesID, &n.Title, &n.Location, &n.EventZone, &n.AllDay, &rrule, &locale, &n.HasAlarms)
+		EXISTS (SELECT 1 FROM event_alarms a WHERE a.event_id = m.id AND a.user_id = ?1)`+
+		eventFromSQL+`WHERE e.id = ?2 AND `+eventVisibleSQL, n.UserID, n.SubjectID).
+		Scan(&n.SeriesID, &n.Title, &n.Location, &n.EventZone, &n.AllDay, &rrule, &n.HasAlarms)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	n.Locale, n.Repeats, n.StartWall = locale.String, rrule.Valid, start
+	n.Repeats = rrule.Valid
 	if n.Kind == NotifyAlarm {
 		return true, nil
 	}
 
-	events, err := alarmEvents(ctx, tx, n.EventID)
+	events, err := alarmEvents(ctx, tx, n.SubjectID)
 	if err != nil {
 		return false, err
 	}
-	if n.StartWall = nextStart(events, now); n.StartWall == "" {
+	next := nextStart(events, now)
+	if n.StartWall = next.wall; next.wall == "" {
 		return false, nil
 	}
-	taking, err := participantsOf(ctx, tx, n.EventID)
+	if n.Actor, err = displayName(ctx, tx, actor); err != nil {
+		return false, err
+	}
+	if n.Kind == NotifyChanged {
+		return describeChange(ctx, tx, n, next, previous)
+	}
+	taking, err := participantsOf(ctx, tx, n.SubjectID)
 	if err != nil || !slices.Contains(taking, about) {
 		return false, err // removed again meanwhile
 	}
-	name := func(id string) (v string, err error) {
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT display_name FROM users WHERE id = ?), '')`, id).Scan(&v)
-		return v, err
-	}
-	if n.Actor, err = name(actor); err != nil {
-		return false, err
-	}
 	if about != n.UserID {
-		n.About, err = name(about)
+		n.About, err = displayName(ctx, tx, about)
 	}
 	return true, err
 }

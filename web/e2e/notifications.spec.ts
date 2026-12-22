@@ -42,6 +42,10 @@ test('turning notifications on, quiet hours, and off again', async ({ browser })
 	expect((await saved).status()).toBe(204);
 	await expect(a.getByText('Notifications are on for this device.')).toBeVisible();
 
+	const chosen = a.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/notifications/settings'));
+	await a.getByLabel('Also in advance').selectOption('3 days before');
+	expect(await (await chosen).json()).toMatchObject({ birthdays: true, birthdayDaysBefore: 3, morningAt: '09:00', changed: true, todos: true });
+
 	await a.getByLabel('From').fill('21:30');
 	const stored = a.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/notifications/settings'));
 	await a.getByLabel('From').dispatchEvent('change');
@@ -49,6 +53,7 @@ test('turning notifications on, quiet hours, and off again', async ({ browser })
 	await a.reload();
 	await expect(a.getByText('Notifications are on for this device.')).toBeVisible();
 	await expect(a.getByLabel('From')).toHaveValue('21:30');
+	await expect(a.getByLabel('Also in advance')).toHaveValue('3');
 	await a.getByLabel('From').fill('');
 	await expect(a.getByRole('heading', { name: 'Notifications' })).toBeVisible();
 

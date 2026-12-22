@@ -468,6 +468,11 @@ func (s *Store) createItem(ctx context.Context, tx *sql.Tx, actor string, m Muta
 		m.TargetID, m.ListID, text, checked, *m.Position, assignee, due, actor, now, now); err != nil {
 		return err
 	}
+	if assignee.Valid {
+		if err := s.announceTo(ctx, tx, assignee.String, announcement{kind: NotifyAssigned, subject: m.TargetID, actor: actor}); err != nil {
+			return err
+		}
+	}
 	return s.touchList(ctx, tx, m.ListID)
 }
 
@@ -507,6 +512,17 @@ func (s *Store) updateItem(ctx context.Context, tx *sql.Tx, actor string, m Muta
 			return err
 		}
 		if m.SetAssignee {
+			if m.AssigneeID != nil {
+				same, err := exists(ctx, tx, `SELECT 1 FROM list_items WHERE id = ? AND assignee_id = ?`, m.TargetID, *m.AssigneeID)
+				if err != nil {
+					return err
+				}
+				if !same {
+					if err := s.announceTo(ctx, tx, *m.AssigneeID, announcement{kind: NotifyAssigned, subject: m.TargetID, actor: actor}); err != nil {
+						return err
+					}
+				}
+			}
 			sets, args = append(sets, "assignee_id = ?"), append(args, nullString(m.AssigneeID))
 		}
 		if m.SetDueDate {

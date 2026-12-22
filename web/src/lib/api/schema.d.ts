@@ -913,6 +913,22 @@ export interface components {
         NotificationSettings: {
             /** @description When someone adds the user, or a child they look after, to an event. */
             added: boolean;
+            /**
+             * @description When someone else changes the time or place of an event the user has an alarm on, or cancels it less than
+             *     a week before.
+             */
+            changed: boolean;
+            /**
+             * @description When someone assigns a to-do to the user or a child they look after, and at `morningAt` on the day it is
+             *     due.
+             */
+            todos: boolean;
+            /** @description At `morningAt`, on the birthdays the user may see. */
+            birthdays: boolean;
+            /** @description An earlier birthday reminder, this many days before; 0 for none. */
+            birthdayDaysBefore: number;
+            /** @description "HH:MM" in the user's time zone. */
+            morningAt: string;
             /** @description "HH:MM" in the user's time zone; null, like quietTo, for no quiet hours. Alarms ignore them. */
             quietFrom: string | null;
             quietTo: string | null;

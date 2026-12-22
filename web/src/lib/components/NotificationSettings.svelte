@@ -7,6 +7,7 @@
 	import PushPrompt from './PushPrompt.svelte';
 
 	let settings = $state<NotificationSettings | null>(null);
+	let morning = $state('09:00');
 	let from = $state('22:00');
 	let to = $state('07:00');
 	let note = $state('');
@@ -22,6 +23,7 @@
 
 	function show(s: NotificationSettings) {
 		settings = s;
+		morning = s.morningAt;
 		from = s.quietFrom ?? from;
 		to = s.quietTo ?? to;
 	}
@@ -55,6 +57,13 @@
 		if (settings?.quietFrom && from && to) save({ quietFrom: from, quietTo: to });
 	}
 
+	function saveMorning() {
+		if (morning) save({ morningAt: morning });
+	}
+
+	// The usual choices, plus any other value set through the API.
+	const advance = $derived([...new Set([0, 1, 3, 7, 14, settings?.birthdayDaysBefore ?? 7])].sort((a, b) => a - b));
+
 	const test = () =>
 		run(async () => {
 			const devices = await push.test();
@@ -81,6 +90,31 @@
 			<input type="checkbox" checked={settings.added} onchange={(e) => save({ added: e.currentTarget.checked })} />
 			{t('push.added')}
 		</label>
+		<label class="switch">
+			<input type="checkbox" checked={settings.changed} onchange={(e) => save({ changed: e.currentTarget.checked })} />
+			{t('push.changed')}
+		</label>
+		<label class="switch">
+			<input type="checkbox" checked={settings.todos} onchange={(e) => save({ todos: e.currentTarget.checked })} />
+			{t('push.todos')}
+		</label>
+		<label class="switch">
+			<input type="checkbox" checked={settings.birthdays} onchange={(e) => save({ birthdays: e.currentTarget.checked })} />
+			{t('push.birthdays')}
+		</label>
+		{#if settings.birthdays}
+			<label class="field">
+				{t('push.birthdayDays')}
+				<select value={settings.birthdayDaysBefore} onchange={(e) => save({ birthdayDaysBefore: Number(e.currentTarget.value) })}>
+					{#each advance as days (days)}
+						<option value={days}>{days === 0 ? t('push.birthdayDays.none') : tp('push.birthdayDays', days)}</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
+		{#if settings.birthdays || settings.todos}
+			<label class="field">{t('push.morning')}<input type="time" bind:value={morning} onchange={saveMorning} /></label>
+		{/if}
 		<label class="switch">
 			<input
 				type="checkbox"
@@ -121,6 +155,10 @@
 		align-items: center;
 		gap: 10px;
 		min-height: 40px;
+	}
+
+	.switch input {
+		flex: none;
 	}
 
 	.hours {
