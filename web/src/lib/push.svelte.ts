@@ -15,6 +15,7 @@ const WORKER_TIMEOUT_MS = 10_000;
 function worker(): Promise<ServiceWorkerRegistration> {
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error('no service worker')), WORKER_TIMEOUT_MS);
+		pwa.registration?.catch(reject);
 		void navigator.serviceWorker.ready.then((r) => (clearTimeout(timer), resolve(r)));
 	});
 }

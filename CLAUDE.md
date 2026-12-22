@@ -67,6 +67,7 @@ New features follow this layout: SQL and permission rules in `store`, thin handl
 - **Data from outside a component can be anything**: a cleared date input is `''` (check with `isWall`), URL parameters are free text, and phones still hold data written by older versions. Key `{#each}` by id only for our own server's lists; address suggestions may repeat.
 - **Data kept on phones** (Dexie, cached answers): when a stored shape changes, `lib/stored.test.ts` fails and says what to do. Never clear `outbox` or `uploads`: they hold unsent changes.
 - Never use `{@html}` on user data, never hardcode URLs or secrets, clean up listeners and timers in `onMount` returns or `$effect` teardowns.
+- The service worker is registered as a **classic** script (`lib/pwa.svelte.ts`): browsers request module workers without cookies, so Cloudflare Access would refuse them.
 - The service worker never caches `/api/*`; navigation is network-first so an expired Access session can reach the login page.
 
 ## Style
