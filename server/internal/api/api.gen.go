@@ -1018,6 +1018,24 @@ type RelationInput struct {
 // RelationType What the person is to the current user (parent = "my parent").
 type RelationType string
 
+// RemovalPreview defines model for RemovalPreview.
+type RemovalPreview struct {
+	// DeletesProfile The member is a child profile in no other household.
+	DeletesProfile bool `json:"deletesProfile"`
+
+	// HandedOver Calendars and lists that would go to an admin.
+	HandedOver int `json:"handedOver"`
+
+	// LostChildren Children the member would no longer look after.
+	LostChildren []PersonSummary `json:"lostChildren"`
+
+	// LostGuardians When the member is a child, who would no longer look after them.
+	LostGuardians []PersonSummary `json:"lostGuardians"`
+
+	// WithoutGuardian Children nobody would look after any more; not empty when the removal is refused.
+	WithoutGuardian []PersonSummary `json:"withoutGuardian"`
+}
+
 // Reservation defines model for Reservation.
 type Reservation struct {
 	ItemId     string `json:"itemId"`
@@ -1228,6 +1246,9 @@ type ServerInterface interface {
 	// CreateManagedProfile Add a child profile without email or login; the creator becomes its guardian.
 	// (POST /households/{householdId}/children)
 	CreateManagedProfile(w http.ResponseWriter, r *http.Request, householdId HouseholdId)
+	// AddChildToHousehold Add an existing child profile to one more household, as its guardian and an admin of the household.
+	// (PUT /households/{householdId}/children/{personId})
+	AddChildToHousehold(w http.ResponseWriter, r *http.Request, householdId HouseholdId, personId PersonId)
 	// CreateInvitation Invite an email address; with userId, hands that child profile over to the email.
 	// (POST /households/{householdId}/invitations)
 	CreateInvitation(w http.ResponseWriter, r *http.Request, householdId HouseholdId)
@@ -1237,6 +1258,9 @@ type ServerInterface interface {
 	// UpdateMember Change a member's role (admins only).
 	// (PATCH /households/{householdId}/members/{userId})
 	UpdateMember(w http.ResponseWriter, r *http.Request, householdId HouseholdId, userId UserId)
+	// PreviewRemoval What removing this member, or leaving, would change; for those who may do it.
+	// (GET /households/{householdId}/members/{userId}/removal)
+	PreviewRemoval(w http.ResponseWriter, r *http.Request, householdId HouseholdId, userId UserId)
 	// ListMyInvitations Pending invitations addressed to the current user's email.
 	// (GET /invitations)
 	ListMyInvitations(w http.ResponseWriter, r *http.Request)
@@ -1604,6 +1628,41 @@ func (siw *ServerInterfaceWrapper) CreateManagedProfile(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// AddChildToHousehold operation middleware
+func (siw *ServerInterfaceWrapper) AddChildToHousehold(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "householdId" -------------
+	var householdId HouseholdId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "householdId", r.PathValue("householdId"), &householdId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "householdId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "personId" -------------
+	var personId PersonId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "personId", r.PathValue("personId"), &personId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "personId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddChildToHousehold(w, r, householdId, personId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateInvitation operation middleware
 func (siw *ServerInterfaceWrapper) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 
@@ -1691,6 +1750,41 @@ func (siw *ServerInterfaceWrapper) UpdateMember(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateMember(w, r, householdId, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemoval operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoval(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "householdId" -------------
+	var householdId HouseholdId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "householdId", r.PathValue("householdId"), &householdId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "householdId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "userId" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", r.PathValue("userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoval(w, r, householdId, userId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2377,6 +2471,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/households/{householdId}", wrapper.UpdateHousehold)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/households/{householdId}/members/{userId}", wrapper.RemoveMember)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/households/{householdId}/members/{userId}", wrapper.UpdateMember)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/households/{householdId}/members/{userId}/removal", wrapper.PreviewRemoval)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/households/{householdId}/children/{personId}", wrapper.AddChildToHousehold)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/households/{householdId}/children", wrapper.CreateManagedProfile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/households/{householdId}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/invitations", wrapper.ListMyInvitations)
@@ -2995,6 +3091,57 @@ func (response CreateManagedProfile404JSONResponse) VisitCreateManagedProfileRes
 	return err
 }
 
+type AddChildToHouseholdRequestObject struct {
+	HouseholdId HouseholdId `json:"householdId"`
+	PersonId    PersonId    `json:"personId"`
+}
+
+type AddChildToHouseholdResponseObject interface {
+	VisitAddChildToHouseholdResponse(w http.ResponseWriter) error
+}
+
+type AddChildToHousehold200JSONResponse Person
+
+func (response AddChildToHousehold200JSONResponse) VisitAddChildToHouseholdResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddChildToHousehold403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddChildToHousehold403JSONResponse) VisitAddChildToHouseholdResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddChildToHousehold404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddChildToHousehold404JSONResponse) VisitAddChildToHouseholdResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateInvitationRequestObject struct {
 	HouseholdId HouseholdId `json:"householdId"`
 	Body        *CreateInvitationJSONRequestBody
@@ -3209,6 +3356,57 @@ func (response UpdateMember409JSONResponse) VisitUpdateMemberResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovalRequestObject struct {
+	HouseholdId HouseholdId `json:"householdId"`
+	UserId      UserId      `json:"userId"`
+}
+
+type PreviewRemovalResponseObject interface {
+	VisitPreviewRemovalResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoval200JSONResponse RemovalPreview
+
+func (response PreviewRemoval200JSONResponse) VisitPreviewRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoval403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemoval403JSONResponse) VisitPreviewRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoval404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoval404JSONResponse) VisitPreviewRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4187,6 +4385,9 @@ type StrictServerInterface interface {
 	// CreateManagedProfile Add a child profile without email or login; the creator becomes its guardian.
 	// (POST /households/{householdId}/children)
 	CreateManagedProfile(ctx context.Context, request CreateManagedProfileRequestObject) (CreateManagedProfileResponseObject, error)
+	// AddChildToHousehold Add an existing child profile to one more household, as its guardian and an admin of the household.
+	// (PUT /households/{householdId}/children/{personId})
+	AddChildToHousehold(ctx context.Context, request AddChildToHouseholdRequestObject) (AddChildToHouseholdResponseObject, error)
 	// CreateInvitation Invite an email address; with userId, hands that child profile over to the email.
 	// (POST /households/{householdId}/invitations)
 	CreateInvitation(ctx context.Context, request CreateInvitationRequestObject) (CreateInvitationResponseObject, error)
@@ -4196,6 +4397,9 @@ type StrictServerInterface interface {
 	// UpdateMember Change a member's role (admins only).
 	// (PATCH /households/{householdId}/members/{userId})
 	UpdateMember(ctx context.Context, request UpdateMemberRequestObject) (UpdateMemberResponseObject, error)
+	// PreviewRemoval What removing this member, or leaving, would change; for those who may do it.
+	// (GET /households/{householdId}/members/{userId}/removal)
+	PreviewRemoval(ctx context.Context, request PreviewRemovalRequestObject) (PreviewRemovalResponseObject, error)
 	// ListMyInvitations Pending invitations addressed to the current user's email.
 	// (GET /invitations)
 	ListMyInvitations(ctx context.Context, request ListMyInvitationsRequestObject) (ListMyInvitationsResponseObject, error)
@@ -4680,6 +4884,33 @@ func (sh *strictHandler) CreateManagedProfile(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// AddChildToHousehold operation middleware
+func (sh *strictHandler) AddChildToHousehold(w http.ResponseWriter, r *http.Request, householdId HouseholdId, personId PersonId) {
+	var request AddChildToHouseholdRequestObject
+
+	request.HouseholdId = householdId
+	request.PersonId = personId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddChildToHousehold(ctx, request.(AddChildToHouseholdRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddChildToHousehold")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddChildToHouseholdResponseObject); ok {
+		if err := validResponse.VisitAddChildToHouseholdResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateInvitation operation middleware
 func (sh *strictHandler) CreateInvitation(w http.ResponseWriter, r *http.Request, householdId HouseholdId) {
 	var request CreateInvitationRequestObject
@@ -4767,6 +4998,33 @@ func (sh *strictHandler) UpdateMember(w http.ResponseWriter, r *http.Request, ho
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMemberResponseObject); ok {
 		if err := validResponse.VisitUpdateMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoval operation middleware
+func (sh *strictHandler) PreviewRemoval(w http.ResponseWriter, r *http.Request, householdId HouseholdId, userId UserId) {
+	var request PreviewRemovalRequestObject
+
+	request.HouseholdId = householdId
+	request.UserId = userId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoval(ctx, request.(PreviewRemovalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoval")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemovalResponseObject); ok {
+		if err := validResponse.VisitPreviewRemovalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -81,8 +81,17 @@
 		if (ok) editing = false;
 	}
 
+	// One looks after a child for as long as one shares a household with them.
 	const guardianCandidates = $derived(
-		adults.filter((p) => p.kind === 'full' && !person?.guardians.some((g) => g.id === p.id))
+		adults.filter(
+			(p) =>
+				p.kind === 'full' &&
+				!person?.guardians.some((g) => g.id === p.id) &&
+				p.households.some((h) => person?.households.some((c) => c.id === h.id))
+		)
+	);
+	const otherHouseholds = $derived(
+		myHouseholds.filter((h) => h.myRole === 'admin' && !person?.households.some((s) => s.id === h.id))
 	);
 	// A handover is an invitation, so it goes through a shared household the user administers.
 	const handoverHousehold = $derived(
@@ -160,6 +169,19 @@
 					</select>
 				</label>
 			{/if}
+		</section>
+	{/if}
+
+	{#if person.canEdit && otherHouseholds.length > 0}
+		<section class="section">
+			<label class="field">
+				{t('person.addHousehold')}
+				<select onchange={(e) => e.currentTarget.value && run(() => api.addChildToHousehold(e.currentTarget.value, id))}>
+					<option value="">—</option>
+					{#each otherHouseholds as h (h.id)}<option value={h.id}>{h.name}</option>{/each}
+				</select>
+			</label>
+			<p class="hint">{t('person.addHouseholdHint', { name: person.displayName })}</p>
 		</section>
 	{/if}
 

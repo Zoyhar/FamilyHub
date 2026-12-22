@@ -250,6 +250,14 @@ func (s *Store) AddGuardian(ctx context.Context, actor, childID, guardianID stri
 		if g.Kind != KindFull {
 			return invalid("a guardian must have their own account")
 		}
+		together, err := exists(ctx, tx, `SELECT 1 FROM memberships a JOIN memberships b ON b.household_id = a.household_id
+			WHERE a.user_id = ? AND b.user_id = ?`, guardianID, childID)
+		if err != nil {
+			return err
+		}
+		if !together {
+			return invalid("a guardian must share a household with the child")
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO guardians (child_id, guardian_id) VALUES (?, ?)`, childID, guardianID); err != nil {
 			return err

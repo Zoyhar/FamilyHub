@@ -187,6 +187,10 @@ func TestHouseholdRules(t *testing.T) {
 
 	// With a second admin, alice can step down and leave.
 	must[Household](t)(s.SetMemberRole(ctx, f.thelen.ID, f.alice.ID, f.bob.ID, RoleAdmin))
+	if err := s.RemoveMember(ctx, f.thelen.ID, f.alice.ID, f.alice.ID); !errors.As(err, &cerr) || cerr.Code != "last_guardian" {
+		t.Fatalf("leo's only guardian leaving: err = %v", err)
+	}
+	must[Person](t)(s.AddGuardian(ctx, f.alice.ID, f.leo.ID, f.bob.ID))
 	if err := s.RemoveMember(ctx, f.thelen.ID, f.alice.ID, f.alice.ID); err != nil {
 		t.Fatal(err)
 	}

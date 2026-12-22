@@ -115,9 +115,9 @@ func inAudienceSQL(objectType, idExpr string) string {
 var calendarMemberSQL = `(c.owner_id = ?1 OR ` + inAudienceSQL(objectCalendar, "c.id") + `)`
 
 // eventVisibleSQL: ?1 may see event e of calendar c; m is e's series (e itself unless e is a changed
-// occurrence, which is visible exactly when its series is). Visible to its creator, the calendar's owner,
+// occurrence, which is visible exactly when its series is). Visible to its creator while they have the calendar, its owner,
 // its participants and their guardians, and its audience: the calendar's, or its own when custom.
-var eventVisibleSQL = `(m.created_by = ?1 OR c.owner_id = ?1
+var eventVisibleSQL = `((m.created_by = ?1 AND ` + calendarMemberSQL + `) OR c.owner_id = ?1
 	OR EXISTS (SELECT 1 FROM event_participants p WHERE p.event_id IN (m.id, e.id)
 		AND (p.user_id = ?1 OR p.user_id IN (SELECT child_id FROM guardians WHERE guardian_id = ?1)))
 	OR (m.custom_audience = 0 AND ` + inAudienceSQL(objectCalendar, "c.id") + `)

@@ -4,6 +4,7 @@ type Schemas = components['schemas'];
 export type Me = Schemas['Me'];
 export type ProfileUpdate = Schemas['ProfileUpdate'];
 export type Person = Schemas['Person'];
+export type RemovalPreview = Schemas['RemovalPreview'];
 export type PersonSummary = Schemas['PersonSummary'];
 export type Member = Schemas['Member'];
 export type Principal = Schemas['Principal'];
@@ -150,6 +151,8 @@ export const api = {
 	renameHousehold: (id: string, name: string) => request<Household>('PATCH', `/households/${id}`, { name }),
 	setMemberRole: (id: string, userId: string, role: Role) =>
 		request<Household>('PATCH', `/households/${id}/members/${userId}`, { role }),
+	previewRemoval: (id: string, userId: string) => request<RemovalPreview>('GET', `/households/${id}/members/${userId}/removal`),
+	addChildToHousehold: (id: string, childId: string) => request<Person>('PUT', `/households/${id}/children/${childId}`),
 	removeMember: (id: string, userId: string) => request<void>('DELETE', `/households/${id}/members/${userId}`),
 	createChild: (id: string, displayName: string, birthdate: string | null) =>
 		request<Person>('POST', `/households/${id}/children`, { displayName, birthdate }),
