@@ -24,9 +24,10 @@
 	});
 
 	// Once per person signed in: the device may have belonged to someone else before.
-	const userId = $derived(session.status === 'ready' ? session.me?.id : undefined);
+	const userId = $derived(session.me?.id);
 	$effect(() => {
-		if (userId) void push.refresh();
+		// Again when the connection is back: only the server can confirm.
+		if (userId && session.status !== 'loading') void push.refresh();
 	});
 
 	// From the service worker, when a notification is tapped.

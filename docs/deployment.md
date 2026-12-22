@@ -90,7 +90,7 @@ Nothing to configure: the server creates its own key at the first start and keep
 - A phone that was offline gets a reminder when it is back, until 30 minutes before the next reminder of that event, or until the event starts.
 - An alarm missed while the server was off still rings if it is at most 15 minutes late.
 
-Use *Send a test* in the settings to check a device. The server log says `notification not delivered` with the push service's reason when one is refused.
+Use *Send a test* in the settings to check a device. The server log has a line for every reminder: `notification sent`, `notification not delivered` with the push service's reason, or `no device has notifications on`.
 
 ## Updating
 

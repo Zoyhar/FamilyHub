@@ -321,9 +321,7 @@ func (s *Store) QueueAlarms(ctx context.Context) error {
 			minutes      int
 			created      string
 		}
-		// Without a device there is nothing to ring.
-		rows, err := tx.QueryContext(ctx, `SELECT event_id, user_id, minutes, created_at FROM event_alarms a
-			WHERE EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = a.user_id) ORDER BY event_id`)
+		rows, err := tx.QueryContext(ctx, `SELECT event_id, user_id, minutes, created_at FROM event_alarms ORDER BY event_id`)
 		if err != nil {
 			return err
 		}
@@ -583,7 +581,8 @@ type Notification struct {
 }
 
 // DueNotifications returns what must be sent now. What no longer matters is dropped: the event is gone, over or
-// hidden from the user, the kind is switched off, there is no device. Quiet hours postpone all but alarms.
+// hidden from the user, or the kind is switched off. Quiet hours postpone all but alarms.
+// Devices may be empty: the caller reports that nobody could be reached.
 func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 	now := s.now()
 	var out []Notification
@@ -626,7 +625,7 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 			if n.Devices, err = pushSubscriptions(ctx, tx, n.UserID); err != nil {
 				return err
 			}
-			drop := len(n.Devices) == 0 || !now.Before(n.Expires) || (n.Kind == NotifyAdded && !settings.Added)
+			drop := !now.Before(n.Expires) || (n.Kind == NotifyAdded && !settings.Added)
 			if !drop && n.Kind != NotifyAlarm {
 				if until, quiet := settings.quietUntil(now); quiet {
 					if _, err := tx.ExecContext(ctx, `UPDATE notifications SET due_at = ? WHERE dedupe = ?`,

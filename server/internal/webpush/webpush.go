@@ -41,6 +41,9 @@ var (
 	ErrGone = errors.New("push subscription is gone")
 	// ErrInvalid means the subscription could never work.
 	ErrInvalid = errors.New("invalid push subscription")
+	// ErrBlocked means the push service's name leads to a private address. That can be this network's DNS,
+	// so it says nothing about the subscription.
+	ErrBlocked = errors.New("push service resolves to a private address")
 
 	b64 = base64.RawURLEncoding
 
@@ -136,7 +139,7 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	}
 	ip := ap.Addr().Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || carrierNAT.Contains(ip) {
-		return fmt.Errorf("%w: %s is not a public address", ErrInvalid, ip)
+		return fmt.Errorf("%w: %s", ErrBlocked, ip)
 	}
 	return nil
 }
