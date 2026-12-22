@@ -97,6 +97,16 @@ func CheckUnused(ctx context.Context, path string) error {
 	return err
 }
 
+// PhotoIDs returns the ids of all photos the database knows.
+func (s *Store) PhotoIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := refs(ctx, s.db, `SELECT id, '' FROM photos`)
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		out[r.ID] = true
+	}
+	return out, err
+}
+
 // ForgetDevices makes every device fetch everything again. After a restore they hold versions this database
 // hasn't reached yet, and would take its next changes for ones they already have.
 func (s *Store) ForgetDevices(ctx context.Context) error {

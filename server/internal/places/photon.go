@@ -45,7 +45,7 @@ func (p *Photon) Suggest(ctx context.Context, query, _, lang string) ([]Suggesti
 	req.Header.Set("User-Agent", p.userAgent)
 	res, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, withoutURL(err))
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

@@ -85,6 +85,24 @@ func (h *home) addHousehold(name string) {
 	h.ok(err)
 }
 
+// addPhoto puts a photo on a new to-do, files included.
+func (h *home) addPhoto(key string) {
+	h.t.Helper()
+	ctx := context.Background()
+	u, err := h.s.SignIn(ctx, "alice@example.com")
+	h.ok(err)
+	kind, title, text, pos := store.ListTodo, "List", "Item", "a"
+	list, item := "list-"+key, "item-"+key
+	_, err = h.s.Sync(ctx, u.ID, store.SyncInput{Mutations: []store.Mutation{
+		{ID: "m-list-" + key, Type: store.MutationCreateList, TargetID: list, Kind: kind, Title: &title},
+		{ID: "m-item-" + key, Type: store.MutationCreateItem, TargetID: item, ListID: list, Text: &text, Position: &pos},
+	}})
+	h.ok(err)
+	h.ok(h.photos.Put(key, []byte("full"), []byte("thumb")))
+	_, err = h.s.AddPhoto(ctx, u.ID, store.PhotoInput{ID: key, ItemID: item, Width: 1, Height: 1})
+	h.ok(err)
+}
+
 func (h *home) has(key string) bool {
 	f, _, err := h.photos.Get(key, false)
 	if err == nil {
@@ -97,11 +115,12 @@ func TestBackupAndRestore(t *testing.T) {
 	h := newHome(t, 14)
 	ctx := context.Background()
 	h.addHousehold("Before")
-	h.ok(h.photos.Put("photo-one", []byte("full"), []byte("thumb")))
-	h.ok(h.photos.Put("photo-two", []byte("full"), []byte("thumb")))
+	h.addPhoto("photo-one")
+	h.addPhoto("photo-two")
 	name := h.create("2027-03-01T03:00", Daily) // while the app has the database open
 
 	h.addHousehold("After")
+	h.addPhoto("photo-new")
 	h.ok(h.photos.Remove("photo-one"))
 	h.at("2027-03-01T10:00")
 	if _, err := h.Restore(ctx, name); !errors.Is(err, store.ErrInUse) {
@@ -219,5 +238,68 @@ func TestFailedBackupLeavesNothing(t *testing.T) {
 	h.ok(err)
 	if len(entries) > 0 {
 		t.Errorf("left %v", entries)
+	}
+}
+
+func TestPhotosThatCannotBeCopied(t *testing.T) {
+	h := newHome(t, 2)
+	h.addPhoto("photo-one")
+	// A file where the folder of the copies should be.
+	h.ok(os.MkdirAll(h.dir, 0o700))
+	blocker := filepath.Join(h.dir, "media")
+	h.ok(os.WriteFile(blocker, nil, 0o600))
+	future := time.Now().AddDate(20, 0, 0) // or it would be cleaned up as an old photo
+	h.ok(os.Chtimes(blocker, future, future))
+	for _, day := range []string{"01", "02", "03", "04"} {
+		h.at("2027-03-" + day + "T03:00")
+		if _, err := h.Create(context.Background(), Daily); err == nil {
+			t.Fatal("no error")
+		}
+	}
+	if names, err := h.List(); err != nil || len(names) != 2 {
+		t.Errorf("the database is still backed up, and old backups go: %v %v", names, err)
+	}
+}
+
+func TestWrongClock(t *testing.T) {
+	h := newHome(t, 2)
+	h.addPhoto("photo-one")
+	h.create("2099-01-01T03:00", Daily)
+	good := h.create("2027-03-01T03:00", Daily)
+	h.create("2027-03-02T03:00", Manual)
+	last := h.create("2027-03-02T04:00", Daily)
+	h.at("1970-01-01T05:00")
+	if _, err := h.Create(context.Background(), Daily); err == nil {
+		t.Error("a backup dated 1970 was made")
+	}
+	h.at("2027-03-02T05:00")
+	names, err := h.List()
+	h.ok(err)
+	if !slices.Contains(names, good) || !slices.Contains(names, last) {
+		t.Errorf("good backups went: %v", names)
+	}
+	h.ok(h.s.Close())
+	h.ok(os.WriteFile(filepath.Join(h.dir, "2099-01-01_03-00-00_daily.db"), []byte("would fail"), 0o600))
+	if _, err := h.Restore(context.Background(), "latest"); err != nil {
+		t.Errorf("latest isn't the one of today: %v", err)
+	}
+}
+
+func TestInterruptedBackupsAreCleanedUp(t *testing.T) {
+	h := newHome(t, 2)
+	h.create("2027-03-01T03:00", Daily)
+	old, running := filepath.Join(h.dir, "2027-02-01_03-00-00_daily.db.part"), filepath.Join(h.dir, "2027-03-02_02-59-00_manual.db.part")
+	for path, at := range map[string]string{old: "2027-02-01", running: "2027-03-02"} {
+		h.ok(os.WriteFile(path, nil, 0o600))
+		when, err := time.ParseInLocation("2006-01-02", at, time.Local)
+		h.ok(err)
+		h.ok(os.Chtimes(path, when, when))
+	}
+	h.create("2027-03-02T03:00", Daily)
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the leftover of an interrupted backup stays")
+	}
+	if _, err := os.Stat(running); err != nil {
+		t.Error("removed the file of a backup under way")
 	}
 }

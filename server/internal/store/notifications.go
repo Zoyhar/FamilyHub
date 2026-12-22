@@ -35,7 +35,8 @@ const (
 	announceDelay  = time.Minute
 	announceExpiry = 24 * time.Hour
 
-	maxAttempts           = 6
+	maxRetryDelay         = 15 * time.Minute
+	maxDevices            = 10 // per person
 	notificationRetention = 60 * 24 * time.Hour
 	clockLayout           = "15:04"
 )
@@ -71,8 +72,15 @@ func (s *Store) SavePushSubscription(ctx context.Context, actor string, p PushSu
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`,
+			ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+			created_at = excluded.created_at`,
 			p.Endpoint, actor, p.P256dh, p.Auth, s.now().Format(timeLayout)); err != nil {
+			return err
+		}
+		// Apps report at every start: the least recent ones are browsers nobody uses any more.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE user_id = ?1 AND endpoint <> ?2 AND endpoint NOT IN
+			(SELECT endpoint FROM push_subscriptions WHERE user_id = ?1 ORDER BY created_at DESC, endpoint = ?2 DESC LIMIT ?3)`,
+			actor, p.Endpoint, maxDevices); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO notification_settings (user_id, time_zone) VALUES (?, ?)
@@ -503,9 +511,23 @@ func startsBetween(events []alarmEvent, from, to time.Time) []eventStart {
 }
 
 // nextStart is the first start after now of an event; its wall is "" when the event is over.
+// An all-day event counts until its first day ends.
 func nextStart(events []alarmEvent, now time.Time) eventStart {
 	var best eventStart
 	for _, e := range events {
+		ahead := func(wall time.Time) (time.Time, bool) {
+			at, err := recur.Instant(wall, e.zone)
+			if err != nil {
+				return at, false
+			}
+			over := at
+			if e.allDay {
+				if over, err = recur.Instant(wall.AddDate(0, 0, 1), e.zone); err != nil {
+					return at, false
+				}
+			}
+			return at, over.After(now)
+		}
 		start, err := recur.ParseWall(e.start, e.allDay)
 		if err != nil {
 			continue
@@ -518,10 +540,9 @@ func nextStart(events []alarmEvent, now time.Time) eventStart {
 				continue
 			}
 			// Exceptions are skipped one by one; a rule whose remaining dates are all removed gives up.
-			wall, ok := rule.After(now.Add(-24 * time.Hour))
+			wall, ok := rule.After(now.Add(-48 * time.Hour))
 			for i := 0; ok && i < 100; i++ {
-				at, err := recur.Instant(wall, e.zone)
-				if err == nil && at.After(now) && !slices.Contains(e.exdates, recur.FormatWall(wall, e.allDay)) {
+				if _, ok := ahead(wall); ok && !slices.Contains(e.exdates, recur.FormatWall(wall, e.allDay)) {
 					candidates = append(candidates, wall)
 					break
 				}
@@ -529,8 +550,7 @@ func nextStart(events []alarmEvent, now time.Time) eventStart {
 			}
 		}
 		for _, wall := range candidates {
-			at, err := recur.Instant(wall, e.zone)
-			if err == nil && at.After(now) && (best.wall == "" || at.Before(best.at)) {
+			if at, ok := ahead(wall); ok && (best.wall == "" || at.Before(best.at)) {
 				best = eventStart{row: e.row, wall: recur.FormatWall(wall, e.allDay), at: at}
 			}
 		}
@@ -604,7 +624,7 @@ type Notification struct {
 }
 
 // DueNotifications returns what must be sent now. What no longer matters is dropped: its subject is gone, over or
-// hidden from the user, or the kind is switched off. Quiet hours postpone all but alarms.
+// hidden from the user, or the kind is switched off. Quiet hours postpone news about what others did.
 // Devices may be empty: the caller reports that nobody could be reached.
 func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 	now := s.now()
@@ -649,7 +669,8 @@ func (s *Store) DueNotifications(ctx context.Context) ([]Notification, error) {
 				return err
 			}
 			drop := !now.Before(n.Expires) || !settings.wants(n.Kind)
-			if !drop && n.Kind != NotifyAlarm {
+			// People choose when alarms and the news of the day come, even at night.
+			if !drop && n.Kind != NotifyAlarm && n.Kind != NotifyDue && n.Kind != NotifyBirthday {
 				if until, quiet := settings.quietUntil(now); quiet {
 					if _, err := tx.ExecContext(ctx, `UPDATE notifications SET due_at = ? WHERE dedupe = ?`,
 						until.UTC().Format(timeLayout), n.Key); err != nil {
@@ -744,7 +765,7 @@ func (s *Store) NotificationSent(ctx context.Context, key string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error { return finish(ctx, tx, key, s.now()) })
 }
 
-// NotificationFailed plans another try a little later each time, or gives up.
+// NotificationFailed plans another try, a little later each time, for as long as the notification is of use.
 func (s *Store) NotificationFailed(ctx context.Context, key string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var attempts int
@@ -752,11 +773,9 @@ func (s *Store) NotificationFailed(ctx context.Context, key string) error {
 			Scan(&attempts); err != nil {
 			return err
 		}
-		if attempts >= maxAttempts {
-			return finish(ctx, tx, key, s.now())
-		}
+		delay := min(time.Duration(1<<min(attempts, 10))*30*time.Second, maxRetryDelay)
 		_, err := tx.ExecContext(ctx, `UPDATE notifications SET due_at = ? WHERE dedupe = ?`,
-			s.now().Add(time.Duration(1<<attempts)*30*time.Second).Format(timeLayout), key)
+			s.now().Add(delay).Format(timeLayout), key)
 		return err
 	})
 }

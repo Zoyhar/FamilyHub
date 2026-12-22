@@ -21,6 +21,7 @@ const (
 	dateLayout = "2006-01-02"
 
 	maxRuleLength = 300
+	maxRuleYears  = 200
 )
 
 var ErrInvalid = errors.New("invalid recurrence")
@@ -32,7 +33,8 @@ func ParseWall(v string, allDay bool) (time.Time, error) {
 		layout = dateLayout
 	}
 	t, err := time.Parse(layout, v)
-	if err != nil {
+	// Go also reads "7:05", which phones don't, and which would sort wrongly.
+	if err != nil || FormatWall(t, allDay) != v {
 		return time.Time{}, fmt.Errorf("%w: %q is not %s", ErrInvalid, v, layout)
 	}
 	return t, nil
@@ -69,7 +71,7 @@ type Rule struct {
 }
 
 // Parse checks an RRULE value ("FREQ=WEEKLY;BYDAY=TU") and anchors it at start.
-// Sub-daily frequencies are refused: nothing in a family calendar repeats every hour.
+// Several times a day is refused: nothing in a family calendar does, and expanding such rules can take minutes.
 func Parse(value string, start time.Time) (Rule, error) {
 	if value == "" || len(value) > maxRuleLength || strings.ContainsAny(value, "\r\n") ||
 		strings.Contains(strings.ToUpper(value), "DTSTART") {
@@ -84,7 +86,19 @@ func Parse(value string, start time.Time) (Rule, error) {
 	default:
 		return Rule{}, fmt.Errorf("%w: only daily, weekly, monthly and yearly rules", ErrInvalid)
 	}
+	upper := strings.ToUpper(value)
+	if opt.Count < 0 || opt.Interval < 0 || (opt.Count == 0 && strings.Contains(upper, "COUNT=")) ||
+		(opt.Interval == 0 && strings.Contains(upper, "INTERVAL=")) {
+		return Rule{}, fmt.Errorf("%w: COUNT and INTERVAL start at 1", ErrInvalid)
+	}
+	if len(opt.Byhour)+len(opt.Byminute)+len(opt.Bysecond)+len(opt.Bysetpos) > 0 {
+		return Rule{}, fmt.Errorf("%w: a rule can't choose times of the day", ErrInvalid)
+	}
 	opt.Dtstart = time.Date(start.Year(), start.Month(), start.Day(), start.Hour(), start.Minute(), 0, 0, time.UTC)
+	// Without an end, looking for dates that never come (February 30) goes on until the year 9999.
+	if end := opt.Dtstart.AddDate(maxRuleYears, 0, 0); opt.Until.IsZero() || opt.Until.After(end) {
+		opt.Until = end
+	}
 	r, err := rrule.NewRRule(*opt)
 	if err != nil {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)

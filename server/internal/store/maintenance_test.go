@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -71,4 +72,27 @@ func TestNeedsUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(path, true)
+}
+
+func TestNewerDatabaseIsRefused(t *testing.T) {
+	f := newFamily(t)
+	path := f.path(t)
+	if _, err := f.s.db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(context.Background(), path); err == nil {
+		s.Close()
+		t.Error("opened a database made by a newer version")
+	}
+}
+
+func TestDatabaseIsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s := must[*Store](t)(Open(context.Background(), path))
+	defer s.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if info := must[os.FileInfo](t)(os.Stat(path + suffix)); info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v", suffix, info.Mode())
+		}
+	}
 }

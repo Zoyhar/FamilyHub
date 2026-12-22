@@ -272,8 +272,12 @@ func (s *Store) updateCalendar(ctx context.Context, tx *sql.Tx, actor string, m 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE calendars SET version = ?, updated_at = ? WHERE id = ?`,
-		v, s.now().Format(timeLayout), m.TargetID)
+	if _, err = tx.ExecContext(ctx, `UPDATE calendars SET version = ?, updated_at = ? WHERE id = ?`,
+		v, s.now().Format(timeLayout), m.TargetID); err != nil || m.Audience == nil {
+		return err
+	}
+	// Devices that already knew the calendar get the events they may now see.
+	_, err = tx.ExecContext(ctx, `UPDATE events SET version = ? WHERE calendar_id = ?`, v, m.TargetID)
 	return err
 }
 
@@ -332,9 +336,16 @@ func (t eventTimes) check() (time.Time, error) {
 	if end.Before(start) {
 		return time.Time{}, invalid("an event can't end before it starts")
 	}
+	if start.Year() < minYear || end.Year() > maxYear {
+		return time.Time{}, invalid("events are between the years 1900 and 2200")
+	}
 	if t.rrule != nil {
-		if _, err := recur.Parse(*t.rrule, start); err != nil {
+		rule, err := recur.Parse(*t.rrule, start)
+		if err != nil {
 			return time.Time{}, invalid("rrule: " + err.Error())
+		}
+		if _, ok := rule.After(start); !ok {
+			return time.Time{}, invalid("rrule: it never happens")
 		}
 	}
 	return start, nil
@@ -357,7 +368,9 @@ func textField(v *string, max int, what string, required bool) (string, error) {
 	return text, nil
 }
 
-func (s *Store) setParticipants(ctx context.Context, tx *sql.Tx, actor, eventID string, people []string) error {
+// previous are the people already on the event, or on the series it comes from: they stay welcome when they no longer
+// share a household or group with actor, who may not even see them in the form.
+func (s *Store) setParticipants(ctx context.Context, tx *sql.Tx, actor, eventID string, people, previous []string) error {
 	if len(people) > maxParticipants {
 		return invalid("an event is for at most 50 people")
 	}
@@ -365,11 +378,16 @@ func (s *Store) setParticipants(ctx context.Context, tx *sql.Tx, actor, eventID 
 		return err
 	}
 	for _, p := range people {
+		if known, err := exists(ctx, tx, `SELECT 1 FROM users WHERE id = ?`, p); err != nil {
+			return err
+		} else if !known {
+			continue // deleted since this device last heard
+		}
 		ok, err := isContact(ctx, tx, actor, p)
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok && !slices.Contains(previous, p) {
 			return invalid("participants must share a household or group with you")
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO event_participants (event_id, user_id) VALUES (?, ?)`, eventID, p); err != nil {
@@ -449,6 +467,11 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	if err != nil {
 		return err
 	}
+	if full, err := hasMany(ctx, tx, maxCalendarEvents, `SELECT 1 FROM events WHERE calendar_id = ?`, calendarID); err != nil {
+		return err
+	} else if full {
+		return conflict("too_many", "this calendar is full")
+	}
 
 	v, err := nextVersion(ctx, tx)
 	if err != nil {
@@ -471,9 +494,10 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		if err := s.continueAlarms(ctx, tx, actor, m.ContinuesEvent, m.TargetID); err != nil {
 			return err
 		}
-		// The series was cut short to continue here, not to cancel its later dates.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE kind = 'cancelled' AND subject_id = ? AND actor_id = ?
-			AND done_at IS NULL AND json_extract(previous, '$.Following')`, m.ContinuesEvent, actor); err != nil {
+		if err := forgetCut(ctx, tx, actor, m.ContinuesEvent); err != nil {
+			return err
+		}
+		if err := s.moveOccurrences(ctx, tx, m.ContinuesEvent, m.TargetID, t.start[:len(time.DateOnly)], t, v); err != nil {
 			return err
 		}
 	} else if m.Alarms != nil && !recurrenceOf.Valid {
@@ -486,7 +510,7 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		if err != nil {
 			return err
 		}
-		if err := s.setParticipants(ctx, tx, actor, m.TargetID, *m.Participants); err != nil {
+		if err := s.setParticipants(ctx, tx, actor, m.TargetID, *m.Participants, previous); err != nil {
 			return err
 		}
 		if err := s.queueAdded(ctx, tx, actor, m.TargetID, previous); err != nil {
@@ -499,11 +523,16 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		}
 	}
 	if custom {
-		var audience []Principal
+		var audience, inherited []Principal
+		if m.ContinuesEvent != "" {
+			if inherited, err = audienceOf(ctx, tx, objectEvent, m.ContinuesEvent); err != nil {
+				return err
+			}
+		}
 		if m.Audience != nil {
 			audience = *m.Audience
 		}
-		if err := s.setAudience(ctx, tx, actor, objectEvent, m.TargetID, audience); err != nil {
+		if err := s.setAudience(ctx, tx, actor, objectEvent, m.TargetID, audience, inherited...); err != nil {
 			return err
 		}
 	}
@@ -518,7 +547,7 @@ func occursIn(series eventRow, wall string) error {
 	}
 	rule, err := recur.Parse(series.rrule.String, start)
 	if err != nil {
-		return err
+		return invalid("the rule of this series isn't supported any more")
 	}
 	at, err := recur.ParseWall(wall, series.allDay)
 	if err != nil || !rule.Occurs(at) || slices.Contains(series.exdates, wall) {
@@ -638,7 +667,7 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		if err != nil {
 			return err
 		}
-		if err := s.setParticipants(ctx, tx, actor, e.id, *m.Participants); err != nil {
+		if err := s.setParticipants(ctx, tx, actor, e.id, *m.Participants, previous); err != nil {
 			return err
 		}
 		if err := s.queueAdded(ctx, tx, actor, e.id, previous); err != nil {
@@ -661,6 +690,12 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	if _, err := tx.ExecContext(ctx, `UPDATE events SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
 		return err
 	}
+	if m.Participants != nil || m.Audience != nil || m.CustomAudience != nil {
+		// Who may see a series may see its changed occurrences.
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET version = ? WHERE recurrence_of = ?`, v, e.id); err != nil {
+			return err
+		}
+	}
 	if err := s.queueChanged(ctx, tx, actor, e.id, e.masterID, before); err != nil {
 		return err
 	}
@@ -673,6 +708,9 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		}
 	}
 	if timing && !e.isOverride {
+		if err := s.moveOccurrences(ctx, tx, e.id, e.id, "", t, v); err != nil {
+			return err
+		}
 		if err := pruneOccurrences(ctx, tx, e.id, t); err != nil {
 			return err
 		}
@@ -686,6 +724,113 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		}
 	}
 	return touchCalendar(ctx, tx, calendarID, v)
+}
+
+// moveOccurrences makes what belongs to single dates of a series (removed dates, changed occurrences, comments and
+// photos) follow it when its time of day changes, or to another series that takes over from a date on. What has no
+// place in the new series is left for pruneOccurrences.
+func (s *Store) moveOccurrences(ctx context.Context, tx *sql.Tx, from, to, since string, t eventTimes, version int64) error {
+	if t.rrule == nil {
+		return nil
+	}
+	start, err := recur.ParseWall(t.start, t.allDay)
+	if err != nil {
+		return err
+	}
+	rule, err := recur.Parse(*t.rrule, start)
+	if err != nil {
+		return err
+	}
+	// The same date at the new time; false when it is before since or not a date of the new series.
+	moved := func(wall string) (string, bool) {
+		date := wall[:len(time.DateOnly)]
+		if date < since {
+			return "", false
+		}
+		if !t.allDay {
+			date += t.start[len(time.DateOnly):]
+		}
+		at, err := recur.ParseWall(date, t.allDay)
+		return date, err == nil && rule.Occurs(at)
+	}
+
+	var list string
+	if err := tx.QueryRowContext(ctx, `SELECT exdates FROM events WHERE id = ?`, from).Scan(&list); err != nil {
+		return err
+	}
+	var old []string
+	if err := json.Unmarshal([]byte(list), &old); err != nil {
+		return err
+	}
+	exdates := []string{}
+	for _, d := range old {
+		// One beyond the end of the same series stays, in case that end moves again.
+		if wall, ok := moved(d); ok || (from == to && wall != "") {
+			exdates = append(exdates, wall)
+		}
+	}
+	b, err := json.Marshal(exdates)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE events SET exdates = ? WHERE id = ?`, string(b), to); err != nil {
+		return err
+	}
+
+	changed, err := refs(ctx, tx, `SELECT id, recurrence_id FROM events WHERE recurrence_of = ?`, from)
+	if err != nil {
+		return err
+	}
+	for _, o := range changed {
+		wall, ok := moved(o.Name)
+		if !ok || (from == to && wall == o.Name) {
+			continue
+		}
+		look, err := lookOf(ctx, tx, o.ID)
+		if err != nil {
+			return err
+		}
+		// One that kept the usual time keeps following it.
+		if look.Start == o.Name && look.AllDay == t.allDay {
+			if look, err = look.movedTo(wall); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET recurrence_of = ?, recurrence_id = ?, start_at = ?, end_at = ?,
+			calendar_id = (SELECT calendar_id FROM events WHERE id = ?1), version = ? WHERE id = ?`,
+			to, wall, look.Start, look.End, version, o.ID); err != nil {
+			return err
+		}
+	}
+
+	keys, err := occurrenceFeedbackKeys(ctx, tx, from)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		_, at, _ := strings.Cut(k, "/")
+		wall, ok := moved(at)
+		if !ok {
+			continue
+		}
+		for _, table := range []string{"comments", "photos"} {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET object_id = ? WHERE object_type = 'event' AND object_id = ?`,
+				eventObjectID(to, wall), k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func occurrenceFeedbackKeys(ctx context.Context, tx *sql.Tx, seriesID string) ([]string, error) {
+	keys, err := refs(ctx, tx, `SELECT DISTINCT object_id, '' FROM comments WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'
+		UNION SELECT DISTINCT object_id, '' FROM photos WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'`, seriesID)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k.ID)
+	}
+	return out, err
 }
 
 // pruneOccurrences drops changed occurrences that are no longer part of a series after its timing changed.
@@ -719,14 +864,13 @@ func pruneOccurrences(ctx context.Context, tx *sql.Tx, seriesID string, t eventT
 		}
 	}
 	// Comments and photos of occurrences that no longer exist go too.
-	keys, err := refs(ctx, tx, `SELECT DISTINCT object_id, '' FROM comments WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'
-		UNION SELECT DISTINCT object_id, '' FROM photos WHERE object_type = 'event' AND substr(object_id, 1, length(?1) + 1) = ?1 || '/'`, seriesID)
+	keys, err := occurrenceFeedbackKeys(ctx, tx, seriesID)
 	if err != nil {
 		return err
 	}
 	for _, k := range keys {
-		if _, wall, _ := strings.Cut(k.ID, "/"); !occurs(wall) {
-			if err := deleteFeedbackOf(ctx, tx, k.ID); err != nil {
+		if _, wall, _ := strings.Cut(k, "/"); !occurs(wall) {
+			if err := deleteFeedbackOf(ctx, tx, k); err != nil {
 				return err
 			}
 		}

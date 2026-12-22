@@ -34,7 +34,7 @@ If a `cloudflared` container already runs on the NAS for other services, you can
 mkdir -p /volume1/docker/familyhub && cd /volume1/docker/familyhub
 curl -O https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/docker-compose.yml
 curl -o .env https://raw.githubusercontent.com/Zoyhar/FamilyHub/main/deploy/.env.example
-mkdir data   # create it yourself: if Docker creates it, it is owned by root
+mkdir -m 700 data   # create it yourself: if Docker creates it, it is owned by root
 id           # note your uid and gid and put them in PUID/PGID in .env (on UGREEN the gid is often 10, not 1000)
 # edit .env
 docker compose up -d
@@ -124,7 +124,7 @@ What was changed after the backup is lost, except changes still waiting on a pho
 docker compose pull && docker compose up -d
 ```
 
-Database migrations run automatically at start-up. Pin `FAMILYHUB_TAG` to a version (e.g. `0.1.0`) if you prefer to upgrade deliberately; `edge` follows the main branch.
+Database migrations run automatically at start-up. Pin `FAMILYHUB_TAG` to a version (e.g. `0.1.0`) if you prefer to upgrade deliberately; `edge` follows the main branch. An older version refuses a database upgraded by a newer one: to go back, restore the `before-upgrade` backup with the older version (§8).
 
 ## Troubleshooting
 

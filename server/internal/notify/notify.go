@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	maxBody = 600 // characters; phones show far less
+	maxText = 200 // characters of a title or body; phones show less, and push services take 4 KB at most
 	testTTL = time.Minute
 )
 
@@ -128,8 +128,8 @@ func (n *Notifier) Test(ctx context.Context, user string, locale *string) (int, 
 }
 
 func shorten(v string) string {
-	if utf8.RuneCountInString(v) <= maxBody {
+	if utf8.RuneCountInString(v) <= maxText {
 		return v
 	}
-	return string([]rune(v)[:maxBody-1]) + "…"
+	return string([]rune(v)[:maxText-1]) + "…"
 }

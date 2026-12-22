@@ -26,7 +26,7 @@ const (
 	BeforeUpgrade = "before-upgrade"
 
 	nightHour  = 3 // local time
-	keepOthers = 5
+	keepOthers = 5 // of each kind
 	// Photos are copied after the database, or not at all before an upgrade: be generous when removing them.
 	mediaMargin = 48 * time.Hour
 
@@ -115,6 +115,10 @@ func kindOf(name string) string {
 // left out, to start quickly: an upgrade doesn't touch them.
 func (b *Backups) Create(ctx context.Context, kind string) (string, error) {
 	start := b.now()
+	// A NAS without its clock battery starts in 1970: dates decide what is kept.
+	if start.Year() < 2026 {
+		return "", fmt.Errorf("the clock says %s: not making a backup", start.Format(time.DateOnly))
+	}
 	// Private: it holds everything the family wrote.
 	if err := os.MkdirAll(b.dir, 0o700); err != nil {
 		return "", err
@@ -131,15 +135,20 @@ func (b *Backups) Create(ctx context.Context, kind string) (string, error) {
 		return "", fmt.Errorf("back up the database: %w", err)
 	}
 
+	// From here on there is a backup of the database, whatever happens to the photos.
 	photos := 0
+	var errs []error
 	if kind != BeforeUpgrade {
 		var err error
 		if photos, err = b.copyMedia(ctx, start); err != nil {
-			return "", fmt.Errorf("back up photos: %w", err)
+			errs = append(errs, fmt.Errorf("back up photos: %w", err))
 		}
 	}
 	if err := b.prune(); err != nil {
-		return "", fmt.Errorf("remove old backups: %w", err)
+		errs = append(errs, fmt.Errorf("remove old backups: %w", err))
+	}
+	if len(errs) > 0 {
+		return name, errors.Join(errs...)
 	}
 	b.log.InfoContext(ctx, "backup made", "name", name, "newPhotoFiles", photos, "duration", b.now().Sub(start))
 	return name, nil
@@ -192,14 +201,17 @@ func (b *Backups) prune() error {
 		return err
 	}
 	slices.Reverse(names)
-	daily, others := 0, 0
+	count := map[string]int{}
 	oldest := b.now()
 	for _, n := range names {
-		count, limit := &others, keepOthers
-		if kindOf(n) == Daily {
-			count, limit = &daily, b.keep
+		if b.fromTheFuture(n) {
+			continue // made while the clock was wrong: it says nothing about the others
 		}
-		if *count++; *count > limit {
+		kind, limit := kindOf(n), keepOthers
+		if kind == Daily {
+			limit = b.keep
+		}
+		if count[kind]++; count[kind] > limit {
 			if err := os.Remove(filepath.Join(b.dir, n)); err != nil {
 				return err
 			}
@@ -208,6 +220,9 @@ func (b *Backups) prune() error {
 		if at, err := takenAt(n); err == nil && at.Before(oldest) {
 			oldest = at
 		}
+	}
+	if err := b.removeLeftovers(); err != nil {
+		return err
 	}
 	root := filepath.Join(b.dir, mediaFolder)
 	return eachFile(context.Background(), root, func(rel string, _ int64) error {
@@ -223,6 +238,27 @@ func (b *Backups) prune() error {
 	})
 }
 
+func (b *Backups) fromTheFuture(name string) bool {
+	at, err := takenAt(name)
+	return err == nil && at.After(b.now().Add(24*time.Hour))
+}
+
+// removeLeftovers drops what an interrupted backup left; a recent one may still be running.
+func (b *Backups) removeLeftovers() error {
+	parts, err := filepath.Glob(filepath.Join(b.dir, "*"+extension+".part*"))
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		if info, err := os.Stat(p); err == nil && info.ModTime().Before(b.now().Add(-24*time.Hour)) {
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Restore puts a backup back: a name from List, or "latest". The database it replaces is moved aside, to the
 // folder it returns, "" if there was none. FamilyHub must be stopped.
 func (b *Backups) Restore(ctx context.Context, name string) (replaced string, err error) {
@@ -230,8 +266,12 @@ func (b *Backups) Restore(ctx context.Context, name string) (replaced string, er
 	if err != nil {
 		return "", err
 	}
-	if name == "latest" && len(names) > 0 {
-		name = names[len(names)-1]
+	if name == "latest" {
+		for _, n := range names {
+			if !b.fromTheFuture(n) {
+				name = n
+			}
+		}
 	}
 	if !slices.Contains(names, name) {
 		return "", fmt.Errorf("no backup named %q in %s", name, b.dir)
@@ -259,12 +299,16 @@ func (b *Backups) Restore(ctx context.Context, name string) (replaced string, er
 	if err := copyFile(source, part); err != nil {
 		return "", err
 	}
-	if err := prepare(ctx, part); err != nil {
+	photos, err := prepare(ctx, part)
+	if err != nil {
 		return "", fmt.Errorf("prepare the restored database: %w", err)
 	}
 	// Photos first: should this stop halfway, the current database is still in place.
 	root := filepath.Join(b.dir, mediaFolder)
 	if err := eachFile(ctx, root, func(rel string, size int64) error {
+		if key, _, _ := strings.Cut(filepath.Base(rel), "."); !photos[key] {
+			return nil // deleted before this backup, or added after it
+		}
 		_, err := copyMissing(filepath.Join(root, rel), filepath.Join(b.media, rel), size)
 		return err
 	}); err != nil {
@@ -288,13 +332,15 @@ func (b *Backups) Restore(ctx context.Context, name string) (replaced string, er
 	return replaced, os.Rename(part, b.database)
 }
 
-// prepare upgrades a restored database to this version of FamilyHub.
-func prepare(ctx context.Context, path string) error {
+// prepare upgrades a restored database to this version of FamilyHub and returns the ids of its photos.
+func prepare(ctx context.Context, path string) (map[string]bool, error) {
 	s, err := store.Open(ctx, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return errors.Join(s.ForgetDevices(ctx), s.Close())
+	err = s.ForgetDevices(ctx)
+	photos, perr := s.PhotoIDs(ctx)
+	return photos, errors.Join(err, perr, s.Close())
 }
 
 func databaseFiles(path string) []string { return []string{path, path + "-wal", path + "-shm"} }

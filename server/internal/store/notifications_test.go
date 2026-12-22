@@ -212,7 +212,7 @@ func TestAddedToAnEvent(t *testing.T) {
 	f.wantRing(t, "2027-03-02T10:00")
 }
 
-func TestFailedNotificationsAreRetriedThenDropped(t *testing.T) {
+func TestFailedNotificationsAreRetriedWhileUseful(t *testing.T) {
 	f := newFamily(t)
 	ctx := context.Background()
 	f.clock(t, "2027-03-01T12:00")
@@ -220,7 +220,7 @@ func TestFailedNotificationsAreRetriedThenDropped(t *testing.T) {
 	cal := f.newCalendar(t, f.bob, Principal{Type: PrincipalHousehold, ID: f.thelen.ID})
 	f.newEvent(t, f.bob, cal, at("2027-03-20T15:00", "2027-03-20T18:00"), forPeople(f.alice.ID))
 	tries := 0
-	for minute := range 180 {
+	for minute := range 26 * 60 {
 		now := time.Date(2027, 3, 1, 11, 1+minute, 0, 0, time.UTC)
 		f.s.now = func() time.Time { return now }
 		for _, n := range must[[]Notification](t)(f.s.DueNotifications(ctx)) {
@@ -230,7 +230,8 @@ func TestFailedNotificationsAreRetriedThenDropped(t *testing.T) {
 			}
 		}
 	}
-	if tries != maxAttempts {
+	// Often at first, then four times an hour, for the day it stays of use; quiet hours aside.
+	if tries < 55 || tries > 70 {
 		t.Fatalf("%d tries", tries)
 	}
 }
