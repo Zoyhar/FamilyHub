@@ -43,6 +43,14 @@ class Session {
 
 	constructor() {
 		onAuthExpired(() => (this.status = 'expired'));
+		listSync.onIdentity = (me) => {
+			this.apply(me);
+			this.status = 'ready';
+		};
+		// The browser says when the phone is back online, not when the server is.
+		listSync.onAnswer = () => {
+			if (this.status === 'offline' || this.status === 'error') void this.load();
+		};
 	}
 
 	async load(): Promise<void> {
@@ -79,6 +87,7 @@ class Session {
 			void clearLocalData();
 		}
 		this.me = me;
+		listSync.confirm(me.id);
 		writeCachedMe(me);
 		// The server-side preference wins so the language follows the user across devices.
 		setLocalePreference(isLocale(me.locale) ? me.locale : null);

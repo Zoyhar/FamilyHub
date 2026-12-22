@@ -40,7 +40,7 @@
 		addPhoto={(p) => listSync.addPhoto({ listId: list.id, itemId }, p)}
 		addComment={(text) => listSync.mutate({ type: 'addComment', targetId: crypto.randomUUID(), itemId, text })}
 	/>
-{:else if listSync.ready}
+{:else if listSync.settled}
 	<p class="error">{t('lists.itemGone')}</p>
 {/if}
 

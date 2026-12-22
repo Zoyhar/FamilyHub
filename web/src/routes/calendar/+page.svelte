@@ -6,7 +6,7 @@
 	import { dayHeading, monthTitle, weekdayName } from '#lib/calendar/format.js';
 	import { hiddenCalendars } from '#lib/calendar/hidden.svelte.js';
 	import { nextOccurrenceAfter, occurrencesBetween, type Occurrence } from '#lib/calendar/occurrences.js';
-	import { addDays, formatWall, isWall, parseWall, today, weekday } from '#lib/calendar/time.js';
+	import { addDays, isWall, parseWall, today, weekday, localDay } from '#lib/calendar/time.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
 	import { people } from '#lib/people.svelte.js';
 	import { session } from '#lib/session.svelte.js';
@@ -59,7 +59,6 @@
 	]);
 	const canAdd = $derived(calendars.some((c) => c.canAddEvents));
 
-	const localDay = (d: Date) => formatWall({ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), h: 0, min: 0 }, true);
 	const midnight = (date: string) => {
 		const w = parseWall(date);
 		return new Date(w.y, w.m - 1, w.d);
@@ -72,7 +71,7 @@
 		const end = midnight(addDays(from, days));
 		for (const o of occurrencesBetween(eventsBetween(start, end), start, end)) {
 			let day = localDay(o.start < midnight(from) ? midnight(from) : o.start);
-			const last = o.allDay ? o.endWall : localDay(new Date(o.end.getTime() - 1));
+			const last = o.allDay ? o.endWall : localDay(new Date(Math.max(o.start.getTime(), o.end.getTime() - 1)));
 			for (let i = 0; day <= last && i < days; i++, day = addDays(day, 1)) {
 				if (!out.has(day)) out.set(day, []);
 				out.get(day)!.push(o);

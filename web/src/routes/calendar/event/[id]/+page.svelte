@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { dayHeading, describeRule, mapsUrl, timeRange } from '#lib/calendar/format.js';
+	import { localDay } from '#lib/calendar/time.js';
 	import { occurrenceAt } from '#lib/calendar/occurrences.js';
 	import { splitRule } from '#lib/calendar/rules.js';
 	import { listSync } from '#lib/lists/sync.svelte.js';
@@ -72,8 +73,10 @@
 		asking = true;
 	}
 
-	// "This and following" would create a new series; a private series stays the creator's to split.
-	const scopes = $derived<Scope[]>(series && series.customAudience && !series.canShare ? ['this', 'all'] : ['this', 'following', 'all']);
+	// Editing "this and following" creates a new series: one must be able to add events to the calendar, and a
+	// private series stays the creator's to split.
+	const canSplit = $derived(pending === 'delete' || (!!calendar?.canAddEvents && (!series?.customAudience || series.canShare)));
+	const scopes = $derived<Scope[]>(canSplit ? ['this', 'following', 'all'] : ['this', 'all']);
 </script>
 
 <a class="back" href="/calendar">‹ {t('nav.calendar')}</a>
@@ -81,7 +84,7 @@
 {#if event && occurrence}
 	<div class="head" style:--event-color={calendar?.color}>
 		<h1 class="page-title">{event.title}</h1>
-		<p class="when">{dayHeading(occurrence.startWall.slice(0, 10))} · {timeRange(occurrence)}</p>
+		<p class="when">{dayHeading(occurrence.allDay ? occurrence.startWall : localDay(occurrence.start))} · {timeRange(occurrence)}</p>
 		{#if series?.rrule}<p class="hint">{describeRule(series.rrule, series.start)}</p>{/if}
 		{#if calendar}<p class="cal"><span class="dot"></span>{t('calendar.inCalendar', { name: calendar.name })}</p>{/if}
 	</div>
@@ -162,13 +165,14 @@
 				listSync.mutate({ type: 'addComment', targetId: crypto.randomUUID(), eventId: target, text, ...(recurrenceId ? { recurrenceId } : {}) })}
 		/>
 	{/if}
-{:else if listSync.ready}
+{:else if listSync.settled}
 	<p class="error">{t('calendar.event.notFound')}</p>
 {/if}
 
 <style>
 	.head {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 4px;
 		padding-left: 12px;
 		border-left: 4px solid var(--event-color, var(--calendar));
@@ -187,6 +191,7 @@
 	}
 
 	.cal {
+		overflow-wrap: anywhere;
 		display: flex;
 		align-items: center;
 		gap: 6px;

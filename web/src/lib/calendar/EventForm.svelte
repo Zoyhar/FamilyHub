@@ -9,9 +9,9 @@
 	import LocationField from './LocationField.svelte';
 	import type { CalendarMeta } from './apply.js';
 	import { weekdayName } from './format.js';
-	import { endsBeforeStart, isValid, shiftEnd, wallsOf, type EventValues } from './form.js';
+	import { endsBeforeStart, isValid, MAX_DATE, MIN_DATE, moveStart, wallsOf, type EventValues } from './form.js';
 	import { nthWeekday, type Freq } from './rules.js';
-	import { isWall, parseWall, today, weekday } from './time.js';
+	import { deviceZone, isWall, parseWall, today, weekday } from './time.js';
 
 	let {
 		values = $bindable(),
@@ -19,6 +19,7 @@
 		canShare,
 		repeats,
 		alarms = false,
+		zone = deviceZone(),
 		submitLabel,
 		onsubmit,
 		oncancel
@@ -29,8 +30,10 @@
 		repeats: boolean;
 		/** Asks for the user's own alarms: only for a new event. */
 		alarms?: boolean;
+		/** The zone the times are in. */
+		zone?: string;
 		submitLabel: string;
-		onsubmit: () => void;
+		onsubmit: () => Promise<void>;
 		oncancel: () => void;
 	} = $props();
 
@@ -44,7 +47,7 @@
 	let previous = $state.snapshot(values);
 	function startChanged() {
 		if (!isWall(wallsOf(values).start)) return;
-		shiftEnd(previous, values);
+		moveStart(previous, values);
 		previous = $state.snapshot(values);
 	}
 
@@ -59,9 +62,16 @@
 		values.repeat.weekdays = days.includes(d) ? days.filter((x) => x !== d) : [...days, d];
 	}
 
-	function submit(event: SubmitEvent) {
+	let busy = $state(false);
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (isValid(values)) onsubmit();
+		if (busy || !isValid(values)) return;
+		busy = true;
+		try {
+			await onsubmit();
+		} finally {
+			busy = false;
+		}
 	}
 </script>
 
@@ -88,7 +98,7 @@
 	<div class="pair">
 		<label class="field">
 			{t('calendar.event.starts')}
-			<input type="date" bind:value={values.startDate} onchange={startChanged} required />
+			<input type="date" bind:value={values.startDate} onchange={startChanged} min={MIN_DATE} max={MAX_DATE} required />
 		</label>
 		{#if !values.allDay}
 			<label class="field time">
@@ -100,7 +110,7 @@
 	<div class="pair">
 		<label class="field">
 			{t('calendar.event.ends')}
-			<input type="date" bind:value={values.endDate} min={values.startDate} required />
+			<input type="date" bind:value={values.endDate} min={values.startDate} max={MAX_DATE} required />
 		</label>
 		{#if !values.allDay}
 			<label class="field time">
@@ -109,6 +119,7 @@
 			</label>
 		{/if}
 	</div>
+	{#if !values.allDay && zone !== deviceZone()}<p class="hint">{t('calendar.event.otherZone', { zone })}</p>{/if}
 	{#if backwards}<p class="error" role="alert">{t('calendar.event.endBeforeStart')}</p>{/if}
 
 	{#if repeats}
@@ -124,7 +135,7 @@
 		{:else if values.repeat.freq !== 'none'}
 			<div class="repeat">
 				<label class="field inline">
-					{t('calendar.repeat.interval')}
+					{t(values.repeat.freq === 'weekly' ? 'calendar.repeat.intervalWeeks' : 'calendar.repeat.interval')}
 					<input type="number" min="1" max="99" bind:value={values.repeat.interval} />
 					{tp(`calendar.unit.${values.repeat.freq}`, values.repeat.interval || 1)}
 				</label>
@@ -158,7 +169,7 @@
 					</select>
 				</label>
 				{#if values.repeat.ends === 'until'}
-					<label class="field">{t('calendar.repeat.lastDate')}<input type="date" bind:value={values.repeat.until} min={values.startDate} required /></label>
+					<label class="field">{t('calendar.repeat.lastDate')}<input type="date" bind:value={values.repeat.until} min={values.startDate} max={MAX_DATE} required /></label>
 				{:else if values.repeat.ends === 'count'}
 					<label class="field">{t('calendar.repeat.count')}<input type="number" min="1" max="999" bind:value={values.repeat.count} /></label>
 				{/if}
@@ -202,7 +213,7 @@
 	</div>
 
 	<div class="actions">
-		<button class="button" type="submit" disabled={!values.title.trim() || backwards}>{submitLabel}</button>
+		<button class="button" type="submit" disabled={busy || !values.title.trim() || backwards}>{submitLabel}</button>
 		<button class="button secondary" type="button" onclick={oncancel}>{t('common.cancel')}</button>
 	</div>
 </form>
@@ -284,6 +295,9 @@
 
 	.person {
 		display: inline-flex;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		text-align: left;
 		align-items: center;
 		gap: 6px;
 		min-height: 36px;

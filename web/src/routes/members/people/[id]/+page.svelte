@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { api, type HouseholdSummary, type Person, type Principal, type RelationType } from '#lib/api/client.js';
 	import { age, formatBirthdate } from '#lib/birthdays.js';
+	import { today } from '#lib/calendar/time.js';
 	import { messageFor } from '#lib/errors.js';
 	import { i18n, t, tp } from '#lib/i18n/index.svelte.js';
 	import AudiencePicker from '#lib/components/AudiencePicker.svelte';
@@ -174,7 +175,7 @@
 					</label>
 					<label class="field">
 						{t('profile.birthdate')}
-						<input type="date" bind:value={editBirthdate} />
+						<input type="date" bind:value={editBirthdate} min="1900-01-01" max={today()} />
 					</label>
 					<div class="field">
 						{t('profile.birthdateVisibility')}
@@ -258,6 +259,8 @@
 	}
 
 	.chips .badge {
+		white-space: normal;
+		overflow-wrap: anywhere;
 		text-decoration: none;
 		font-size: 13px;
 		padding: 4px 10px;

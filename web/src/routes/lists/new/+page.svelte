@@ -20,6 +20,8 @@
 	let recipientId = $state('');
 	let audience = $state<Principal[]>([]);
 	let audienceTouched = false;
+	// Until the default audience is known, a quick tap would create a private list by accident.
+	let busy = $state(true);
 
 	$effect(() => {
 		people.load();
@@ -29,11 +31,14 @@
 			.then((hh) => {
 				if (!audienceTouched) audience = hh.map((h) => ({ type: 'household' as const, id: h.id }));
 			})
-			.catch(() => undefined);
+			.catch(() => undefined) // offline: the user picks the audience by hand
+			.finally(() => (busy = false));
 	});
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
+		if (busy) return;
+		busy = true;
 		const id = crypto.randomUUID();
 		await listSync.mutate({
 			type: 'createList',
@@ -86,7 +91,7 @@
 				<AudiencePicker bind:value={audience} />
 			</div>
 		</div>
-		<div class="actions"><button class="button" type="submit">{t('lists.create')}</button></div>
+		<div class="actions"><button class="button" type="submit" disabled={busy || !title.trim()}>{t('lists.create')}</button></div>
 	</div>
 </form>
 

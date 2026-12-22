@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { api, ApiError, AuthExpiredError, OfflineError, type SyncResponse } from '../api/client';
+import { api, ApiError, AuthExpiredError, OfflineError, type Me, type SyncResponse } from '../api/client';
 import { applyCalendarMutation, cloneCalendarData, type CalendarData } from '../calendar/apply';
 import { viewOf, type ListSnapshot, type Lists, type Mutation } from './apply';
 import { localDb, type OutboxEntry, type PendingUpload, type PhotoTarget } from './db';
@@ -22,13 +22,27 @@ class ListSync {
 	status = $state<SyncStatus>('idle');
 	pending = $state(0);
 	rejected = $state(0);
+	/** The latest reason the server gave for refusing a change. */
+	rejectedCode = $state('');
+	/** What this device knows can be shown. */
 	ready = $state(false);
+	/** Whether something missing here is really missing, rather than still on its way. */
+	get settled(): boolean {
+		return this.ready && this.status !== 'syncing';
+	}
+	/** Told who is signed in when a sync had to ask, and whenever the server answered. */
+	onIdentity: ((me: Me) => void) | undefined;
+	onAnswer: (() => void) | undefined;
 	/** Object URLs of thumbnails, from this device's uploads or the local cache. */
 	thumbs = new SvelteMap<string, string>();
 	/** Photos taken on this device and not yet on the server. */
 	unsent = new SvelteSet<string>();
 
 	private me = '';
+	/** The person the server says is signed in: changes made by someone else must not go out in their name. */
+	private confirmed = '';
+	private sending = '';
+	private unwanted = new Set<string>();
 	private base: Lists = new Map();
 	private calendarBase: CalendarData = { calendars: new Map(), events: new Map() };
 	private outbox: OutboxEntry[] = [];
@@ -40,6 +54,10 @@ class ListSync {
 	private again = false;
 	private pushTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopTriggers: (() => void) | undefined;
+
+	confirm(me: string): void {
+		this.confirmed = me;
+	}
 
 	/** Loads the local copy, then keeps it in sync while the app is open. */
 	start(me: string): Promise<void> {
@@ -67,10 +85,14 @@ class ListSync {
 			this.refresh();
 		}
 		if (this.me !== me) return; // signed out, or in as someone else, meanwhile
-		this.ready = true;
+		// On a new device there is nothing to show yet, which is not the same as having nothing.
+		const empty = this.base.size === 0 && this.calendarBase.calendars.size === 0 && this.outbox.length === 0;
+		this.ready = !empty;
 		this.watch();
 		void this.fetchThumbs(); // cached thumbnails show even if the first sync fails offline
-		void this.sync();
+		void this.sync().then(() => {
+			if (this.me === me) this.ready = true;
+		});
 	}
 
 	private async readLocal(): Promise<void> {
@@ -96,6 +118,7 @@ class ListSync {
 		this.ready = false;
 		this.starting = undefined;
 		this.me = '';
+		this.confirmed = '';
 		this.base = new Map();
 		this.calendarBase = { calendars: new Map(), events: new Map() };
 		this.outbox = [];
@@ -141,6 +164,7 @@ class ListSync {
 		if (this.uploads.some((u) => u.id === id)) {
 			await localDb.uploads.delete(id);
 			this.uploads = this.uploads.filter((u) => u.id !== id);
+			if (this.sending === id) this.unwanted.add(id); // on its way: deleted once it has arrived
 			this.forgetThumb(id);
 			this.refresh();
 			return;
@@ -159,7 +183,9 @@ class ListSync {
 		try {
 			do {
 				this.again = false;
+				if (!(await this.identified())) return;
 				await this.syncOnce();
+				this.onAnswer?.();
 				// Photos go after the changes that create their items; each one changes a list, so pull again.
 				if (this.outbox.length === 0 && this.uploads.length > 0) {
 					await this.uploadNext();
@@ -174,6 +200,15 @@ class ListSync {
 		} finally {
 			this.running = false;
 		}
+	}
+
+	private async identified(): Promise<boolean> {
+		if (this.confirmed !== this.me) {
+			const who = await api.getMe();
+			this.onIdentity?.(who); // starts over when it is someone else
+			if (who.id === this.me) this.confirmed = who.id;
+		}
+		return this.me !== '' && this.confirmed === this.me;
 	}
 
 	private async syncOnce(): Promise<void> {
@@ -225,7 +260,9 @@ class ListSync {
 		for (const m of metas) cb.calendars.set(m.id, m);
 		for (const id of res.revokedCalendars) cb.calendars.delete(id);
 		this.outbox = this.outbox.filter((e) => e.seq! > lastSeq);
-		this.rejected += res.results.filter((r) => r.status === 'rejected').length;
+		const rejected = res.results.filter((r) => r.status === 'rejected');
+		this.rejected += rejected.length;
+		this.rejectedCode = rejected.at(-1)?.code ?? this.rejectedCode;
 		this.refresh();
 	}
 
@@ -251,6 +288,7 @@ class ListSync {
 		form.set('photo', u.full, 'photo.jpg');
 		form.set('thumb', u.thumb, 'thumb.jpg');
 		let accepted = true;
+		this.sending = u.id;
 		try {
 			await api.uploadPhoto(u.id, form);
 		} catch (error) {
@@ -258,6 +296,13 @@ class ListSync {
 			// Without a code, the refusal isn't our server's and says nothing about the photo.
 			if (!(error instanceof ApiError) || !error.code || error.status >= 500 || error.status === 429) throw error;
 			accepted = false;
+			this.rejectedCode = error.code;
+		} finally {
+			this.sending = '';
+		}
+		if (this.unwanted.delete(u.id)) {
+			if (accepted) await this.mutate({ type: 'deletePhoto', targetId: u.id });
+			return;
 		}
 		await localDb.transaction('rw', localDb.uploads, localDb.thumbs, async () => {
 			await localDb.uploads.delete(u.id);

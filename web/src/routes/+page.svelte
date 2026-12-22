@@ -15,10 +15,17 @@
 		{ href: '/members', icon: 'members', title: 'nav.members', description: 'module.members.description', color: 'var(--members)' }
 	];
 
-	const now = new Date();
-	const hour = now.getHours();
-	const greetingKey: MessageKey =
-		hour >= 5 && hour < 12 ? 'greeting.morning' : hour >= 12 && hour < 18 ? 'greeting.afternoon' : 'greeting.evening';
+	// An installed app can stay open for days.
+	let now = $state(new Date());
+	$effect(() => {
+		const refresh = () => document.visibilityState === 'visible' && (now = new Date());
+		document.addEventListener('visibilitychange', refresh);
+		return () => document.removeEventListener('visibilitychange', refresh);
+	});
+	const hour = $derived(now.getHours());
+	const greetingKey = $derived<MessageKey>(
+		hour >= 5 && hour < 12 ? 'greeting.morning' : hour >= 12 && hour < 18 ? 'greeting.afternoon' : 'greeting.evening'
+	);
 
 	const firstName = $derived(session.me?.displayName.split(' ')[0] ?? '');
 	const today = $derived(
@@ -57,21 +64,26 @@
 		}
 	}
 
+	let creating = $state(false);
 	async function createHousehold(event: SubmitEvent) {
 		event.preventDefault();
+		if (creating) return;
+		creating = true;
 		error = '';
 		try {
 			const hh = await api.createHousehold(householdName);
 			await goto(`/members/households/${hh.id}`);
 		} catch (e) {
 			error = messageFor(e);
+		} finally {
+			creating = false;
 		}
 	}
 
 	const birthdays = $derived(
 		people
 			.flatMap((p) => {
-				const next = p.birthdate ? nextBirthday(p.birthdate) : null;
+				const next = p.birthdate ? nextBirthday(p.birthdate, now) : null;
 				return next && next.inDays <= 30 ? [{ person: p, next }] : [];
 			})
 			.sort((a, b) => a.next.inDays - b.next.inDays)

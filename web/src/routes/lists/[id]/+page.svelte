@@ -246,7 +246,7 @@
 						</label>
 						<label class="field">
 							{t('lists.dueDate')}
-							<input type="date" bind:value={editDue} />
+							<input type="date" bind:value={editDue} min="1900-01-01" max="2200-12-31" />
 						</label>
 					</div>
 				{/if}
@@ -367,7 +367,7 @@
 			{/each}
 		</ul>
 	{/if}
-{:else if listSync.ready}
+{:else if listSync.settled}
 	<p class="error">{t('error.not_found')}</p>
 {/if}
 
@@ -430,6 +430,16 @@
 		padding: 4px var(--space) 4px 4px;
 	}
 
+	/* Beside a reservation, a wish keeps a readable width on small phones. */
+	.item:has(.reserved, > .button) {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.item:has(.reserved, > .button) .text {
+		flex-basis: 55%;
+	}
+
 	.handle {
 		display: grid;
 		place-items: center;
@@ -475,8 +485,9 @@
 
 	.meta {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
+		gap: 2px 6px;
 		color: var(--text-muted);
 		font-size: 13px;
 	}
@@ -508,7 +519,7 @@
 	.reserved {
 		color: var(--text-muted);
 		font-size: 13px;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.reserved.mine {

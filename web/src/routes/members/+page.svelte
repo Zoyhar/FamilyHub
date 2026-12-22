@@ -32,14 +32,19 @@
 		load();
 	});
 
+	let busy = $state(false);
 	async function createHousehold(event: SubmitEvent) {
 		event.preventDefault();
+		if (busy) return;
+		busy = true;
 		createError = '';
 		try {
 			const hh = await api.createHousehold(newName);
 			await goto(`/members/households/${hh.id}`);
 		} catch (e) {
 			createError = messageFor(e);
+		} finally {
+			busy = false;
 		}
 	}
 

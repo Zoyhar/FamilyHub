@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { applyCalendarMutation, type CalendarData } from './apply';
 import { alarmChoices, alarmLabel } from './alarms';
 import { birthdayEvents } from './birthdays';
-import { allFields, changedFields, isValid, newValues, shiftEnd, valuesOf } from './form';
+import { allFields, changedFields, isValid, newValues, moveStart, valuesOf } from './form';
 import { describeRule, mapsUrl } from './format';
 import { nextOccurrenceAfter, occurrenceAt, occurrencesBetween, occursAt, type CalendarEvent } from './occurrences';
 import { fromRule, nthWeekday, splitRule, toRule } from './rules';
-import { addMinutes, instant, parseWall, wallIn } from './time';
+import { addMinutes, instant, isWall, parseWall, wallIn } from './time';
 
 const zone = 'Europe/Brussels';
 
@@ -46,6 +46,10 @@ const brusselsTime = (d: Date) => {
 
 describe('time zones', () => {
 	it('maps wall-clock times to instants in winter and summer', () => {
+		// The night summer time starts: 01:30 exists, 02:30 doesn't. In autumn, the second 02:30, like the server.
+		expect(instant(parseWall('2027-03-28T01:30'), zone).toISOString()).toBe('2027-03-28T00:30:00.000Z');
+		expect(instant(parseWall('2027-10-31T02:30'), zone).toISOString()).toBe('2027-10-31T01:30:00.000Z');
+		expect(Number.isNaN(instant(parseWall('2027-03-28T02:30'), zone).getTime())).toBe(false);
 		expect(instant(parseWall('2027-01-10T12:00'), zone).toISOString()).toBe('2027-01-10T11:00:00.000Z');
 		expect(instant(parseWall('2027-07-10T12:00'), zone).toISOString()).toBe('2027-07-10T10:00:00.000Z');
 	});
@@ -116,12 +120,45 @@ describe('repeat rules', () => {
 
 	it('splits a series for "this and following"', () => {
 		const { before, after } = splitRule('FREQ=WEEKLY;BYDAY=TU;COUNT=10', '2027-03-16T18:30', '2027-04-06T18:30');
-		expect(before).toBe('FREQ=WEEKLY;BYDAY=TU;UNTIL=20270406T182900Z');
+		expect(before).toBe('FREQ=WEEKLY;BYDAY=TU;UNTIL=20270405T235959Z');
+		// The form shows the last day and writes it back: the date the new series took over must not return.
+		expect(toRule(fromRule(before, '2027-03-16T18:30'), '2027-03-16T19:00')).toBe(before);
 		expect(after).toBe('FREQ=WEEKLY;BYDAY=TU;COUNT=7');
 		const early = event({ rrule: before });
 		const late = event({ id: 'n', rrule: after, start: '2027-04-06T18:30', end: '2027-04-06T19:30' });
 		const all = occurrencesBetween([early, late], new Date('2027-03-01T00:00Z'), new Date('2027-12-01T00:00Z'));
 		expect(all).toHaveLength(10);
+	});
+});
+
+describe('isWall', () => {
+	it.each(['2028-02-29', '2027-12-31T23:59', '1900-01-01', '0001-01-01'])('accepts %s', (v) => expect(isWall(v)).toBe(true));
+	it.each(['', null, undefined, '2027-02-29', '2027-02-30', '2027-13-01', '2027-00-10', '2027-01-00', '2027-1-1', '2027-01-01T24:00', '2027-01-01T10:60', '2027-01-01T7:05', '12027-01-01', '2027-01-01T10:00:00', 'tomorrow'])(
+		'refuses %s',
+		(v) => expect(isWall(v)).toBe(false)
+	);
+});
+
+describe('moving the start in the form', () => {
+	const v = (over: object) => ({ ...newValues('c', '2026-12-22', 'me'), title: 'x', startTime: '09:00', endTime: '10:00', ...over });
+	it('keeps the length, counting the end chosen since', () => {
+		const before = v({});
+		const after = v({ endTime: '12:00', startTime: '09:30' });
+		moveStart(before, after);
+		expect([after.endDate, after.endTime]).toEqual(['2026-12-22', '12:30']);
+	});
+	it('takes the weekday along, unless others were chosen', () => {
+		const before = v({});
+		const after = v({ startDate: '2027-01-08' });
+		moveStart(before, after);
+		expect(toRule({ ...after.repeat, freq: 'weekly' }, '2027-01-08T09:00')).toBe('FREQ=WEEKLY;BYDAY=FR');
+		const chosen = v({ startDate: '2027-01-08', repeat: { ...before.repeat, weekdays: [1, 3] } });
+		moveStart(before, chosen);
+		expect(chosen.repeat.weekdays).toEqual([1, 3]);
+	});
+	it('knows the years the server takes', () => {
+		for (const [start, end, ok] of [['1900-01-01', '1900-01-01', true], ['2200-12-31', '2200-12-31', true], ['1899-12-31', '1900-01-01', false], ['2200-12-31', '2201-01-01', false], ['12027-01-01', '12027-01-01', false], ['2027-02-30', '2027-03-01', false]] as const)
+			expect(isValid(v({ startDate: start, endDate: end, allDay: true })), start).toBe(ok);
 	});
 });
 
@@ -131,6 +168,19 @@ describe('optimistic calendar changes', () => {
 		events: new Map([['e', event({ rrule: 'FREQ=WEEKLY;BYDAY=TU' })]])
 	});
 	const m = (type: string, targetId: string, extra = {}) => ({ id: `${type}-${targetId}`, type, targetId, ...extra }) as never;
+
+	it('keeps removed and changed dates when the time changes or the series is split', () => {
+		const d = data();
+		d.events.get('e')!.exdates = ['2027-03-23T18:30', '2027-04-13T18:30'];
+		applyCalendarMutation(d, m('createEvent', 'o', { recurrenceOf: 'e', recurrenceId: '2027-04-20T18:30', title: 'Exam', start: '2027-04-20T18:30', end: '2027-04-20T19:30' }), 'me');
+		applyCalendarMutation(d, m('updateEvent', 'e', { start: '2027-03-16T18:45', end: '2027-03-16T19:45' }), 'me');
+		expect(d.events.get('e')!.exdates).toEqual(['2027-03-23T18:45', '2027-04-13T18:45']);
+		expect(d.events.get('o')).toMatchObject({ recurrenceId: '2027-04-20T18:45', start: '2027-04-20T18:45', end: '2027-04-20T19:45' });
+		applyCalendarMutation(d, m('updateEvent', 'e', { rrule: 'FREQ=WEEKLY;BYDAY=TU;UNTIL=20270329T235959Z' }), 'me');
+		applyCalendarMutation(d, m('createEvent', 'n', { calendarId: 'c', continuesEvent: 'e', title: 'Judo', start: '2027-03-30T19:00', end: '2027-03-30T20:00', rrule: 'FREQ=WEEKLY;BYDAY=TU' }), 'me');
+		expect(d.events.get('n')!.exdates).toEqual(['2027-04-13T19:00']);
+		expect(d.events.get('o')).toMatchObject({ recurrenceOf: 'n', recurrenceId: '2027-04-20T19:00', start: '2027-04-20T19:00' });
+	});
 
 	it('changes and removes single occurrences', () => {
 		const d = data();
@@ -250,7 +300,7 @@ describe('values nobody planned for', () => {
 							for (const repeat of repeats) {
 								const base = newValues('c', '2027-03-16', 'me');
 								const v = { ...base, title: 'x', startDate, startTime, endDate, endTime, allDay, repeat: { ...base.repeat, ...repeat } };
-								shiftEnd(base, structuredClone(v));
+								moveStart(base, structuredClone(v));
 								if (!isValid(v)) continue;
 								changedFields(base, v, true, true);
 								const f = allFields(v, zone);

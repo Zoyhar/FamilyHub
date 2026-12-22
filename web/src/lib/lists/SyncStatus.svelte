@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { t, tp } from '#lib/i18n/index.svelte.js';
+	import { errorMessage, t, tp } from '#lib/i18n/index.svelte.js';
 	import { listSync } from './sync.svelte.js';
 </script>
 
@@ -12,7 +12,7 @@
 {/if}
 {#if listSync.rejected > 0}
 	<p class="status warn" role="alert">
-		{t('lists.sync.rejected')}
+		{t('lists.sync.rejected')} {listSync.rejectedCode ? errorMessage(listSync.rejectedCode) : ''}
 		<button class="dismiss" onclick={() => (listSync.rejected = 0)} aria-label="OK">✕</button>
 	</p>
 {/if}

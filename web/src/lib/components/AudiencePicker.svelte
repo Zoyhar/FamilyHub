@@ -63,6 +63,7 @@
 	}
 
 	fieldset {
+		min-width: 0;
 		border: 0;
 		margin: 0;
 		padding: 0;
@@ -82,6 +83,8 @@
 	}
 
 	.chip {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		display: inline-flex;
 		align-items: center;
 		min-height: 34px;

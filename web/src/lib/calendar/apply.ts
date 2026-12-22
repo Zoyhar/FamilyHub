@@ -1,6 +1,7 @@
 import type { components } from '../api/schema';
 import type { Mutation } from '../lists/apply';
 import { defaultAlarms } from './alarms';
+import { addMinutes, minutesBetween } from './time';
 import type { CalendarEvent } from './occurrences';
 
 export type CalendarSnapshot = components['schemas']['Calendar'];
@@ -42,6 +43,27 @@ function findFeedback<K extends 'comments' | 'photos'>(d: CalendarData, key: K, 
 function dropEvent(d: CalendarData, id: string): void {
 	d.events.delete(id);
 	for (const [oid, e] of d.events) if (e.recurrenceOf === id) d.events.delete(oid);
+}
+
+/**
+ * Like the server: what belongs to single dates of a series follows it to its new time of day, or from `since`
+ * on to the series that continues it.
+ */
+function moveDates(d: CalendarData, from: CalendarEvent, to: CalendarEvent, since = ''): void {
+	const moved = (wall: string) => (to.allDay ? wall.slice(0, 10) : wall.slice(0, 10) + to.start.slice(10));
+	to.exdates = from.exdates.filter((x) => x.slice(0, 10) >= since).map(moved);
+	for (const o of d.events.values()) {
+		if (o.recurrenceOf !== from.id || !o.recurrenceId || o.recurrenceId.slice(0, 10) < since) continue;
+		const wall = moved(o.recurrenceId);
+		if (o.start === o.recurrenceId && o.allDay === to.allDay) {
+			o.end = addMinutes(o.end, minutesBetween(o.start, wall));
+			o.start = wall;
+		}
+		o.recurrenceOf = to.id;
+		o.recurrenceId = wall;
+	}
+	if (from !== to) return;
+	for (const x of [...to.comments, ...to.photos]) if (x.recurrenceId) x.recurrenceId = moved(x.recurrenceId);
 }
 
 /**
@@ -107,6 +129,8 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 				photos: [],
 				alarms: [...((series ?? (m.continuesEvent ? d.events.get(m.continuesEvent) : undefined))?.alarms ?? m.alarms ?? [])]
 			});
+			const continued = m.continuesEvent ? d.events.get(m.continuesEvent) : undefined;
+			if (continued) moveDates(d, continued, d.events.get(m.targetId)!, m.start.slice(0, 10));
 			return true;
 		}
 		case 'updateEvent': {
@@ -126,6 +150,7 @@ export function applyCalendarMutation(d: CalendarData, m: Mutation, me: string, 
 			}
 			if (m.timeZone !== undefined) e.timeZone = m.timeZone;
 			if (m.rrule !== undefined && !e.recurrenceOf) e.rrule = m.rrule;
+			if (e.rrule && (m.start !== undefined || m.allDay !== undefined)) moveDates(d, e, e);
 			if (m.participants !== undefined) e.participants = m.participants;
 			if (m.customAudience !== undefined) e.customAudience = m.customAudience;
 			if (m.audience !== undefined) e.audience = m.audience;
