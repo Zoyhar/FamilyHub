@@ -1596,11 +1596,32 @@ components:
 
     NotificationSettings:
       type: object
-      required: [added, quietFrom, quietTo]
+      required: [added, changed, todos, birthdays, birthdayDaysBefore, morningAt, quietFrom, quietTo]
       properties:
         added:
           type: boolean
           description: When someone adds the user, or a child they look after, to an event.
+        changed:
+          type: boolean
+          description: |
+            When someone else changes the time or place of an event the user has an alarm on, or cancels it less than
+            a week before.
+        todos:
+          type: boolean
+          description: |
+            When someone assigns a to-do to the user or a child they look after, and at `morningAt` on the day it is
+            due.
+        birthdays:
+          type: boolean
+          description: At `morningAt`, on the birthdays the user may see.
+        birthdayDaysBefore:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: An earlier birthday reminder, this many days before; 0 for none.
+        morningAt:
+          type: string
+          description: '"HH:MM" in the user''s time zone.'
         quietFrom:
           type: string
           nullable: true

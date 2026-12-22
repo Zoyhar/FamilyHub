@@ -15,7 +15,8 @@ type Notifier interface {
 }
 
 func toNotificationSettings(n store.NotificationSettings) NotificationSettings {
-	return NotificationSettings{Added: n.Added, QuietFrom: nullableString(n.QuietFrom), QuietTo: nullableString(n.QuietTo)}
+	return NotificationSettings{Added: n.Added, Changed: n.Changed, Todos: n.Todos, Birthdays: n.Birthdays,
+		BirthdayDaysBefore: n.BirthdayDays, MorningAt: n.Morning, QuietFrom: nullableString(n.QuietFrom), QuietTo: nullableString(n.QuietTo)}
 }
 
 func (s *Server) GetNotificationSettings(ctx context.Context, _ GetNotificationSettingsRequestObject) (GetNotificationSettingsResponseObject, error) {
@@ -35,7 +36,8 @@ func (s *Server) UpdateNotificationSettings(ctx context.Context, req UpdateNotif
 	if err != nil {
 		return nil, err
 	}
-	in := store.NotificationSettings{Added: req.Body.Added}
+	in := store.NotificationSettings{Added: req.Body.Added, Changed: req.Body.Changed, Todos: req.Body.Todos,
+		Birthdays: req.Body.Birthdays, BirthdayDays: req.Body.BirthdayDaysBefore, Morning: req.Body.MorningAt}
 	in.QuietFrom, _ = fromNullable(req.Body.QuietFrom)
 	in.QuietTo, _ = fromNullable(req.Body.QuietTo)
 	n, err := s.store.UpdateNotificationSettings(ctx, uid, in)

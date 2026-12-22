@@ -285,8 +285,27 @@ func (s *Store) deleteCalendar(ctx context.Context, tx *sql.Tx, actor, calendarI
 	if !a.canManage {
 		return ErrForbidden
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM calendars WHERE id = ?`, calendarID)
-	return err
+	withAlarms, err := refs(ctx, tx, `SELECT DISTINCT e.id, '' FROM events e JOIN event_alarms a ON a.event_id = e.id WHERE e.calendar_id = ?`, calendarID)
+	if err != nil {
+		return err
+	}
+	cancelled := make([]cancellation, 0, len(withAlarms))
+	for _, e := range withAlarms {
+		c, err := s.beforeCancelling(ctx, tx, actor, e.ID)
+		if err != nil {
+			return err
+		}
+		cancelled = append(cancelled, c)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM calendars WHERE id = ?`, calendarID); err != nil {
+		return err
+	}
+	for _, c := range cancelled {
+		if err := s.queueCancelled(ctx, tx, actor, c, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // --- Events ----------------------------------------------------------------------------------
@@ -452,6 +471,11 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 		if err := s.continueAlarms(ctx, tx, actor, m.ContinuesEvent, m.TargetID); err != nil {
 			return err
 		}
+		// The series was cut short to continue here, not to cancel its later dates.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE kind = 'cancelled' AND subject_id = ? AND actor_id = ?
+			AND done_at IS NULL AND json_extract(previous, '$.Following')`, m.ContinuesEvent, actor); err != nil {
+			return err
+		}
 	} else if m.Alarms != nil && !recurrenceOf.Valid {
 		if err := s.writeAlarms(ctx, tx, actor, m.TargetID, *m.Alarms); err != nil {
 			return err
@@ -466,6 +490,11 @@ func (s *Store) createEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 			return err
 		}
 		if err := s.queueAdded(ctx, tx, actor, m.TargetID, previous); err != nil {
+			return err
+		}
+	}
+	if recurrenceOf.Valid || m.ContinuesEvent != "" {
+		if err := s.queueChangedPart(ctx, tx, actor, m); err != nil {
 			return err
 		}
 	}
@@ -502,6 +531,16 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	e, err := loadEvent(ctx, tx, actor, m.TargetID)
 	if err != nil {
 		return err
+	}
+	before, err := lookOf(ctx, tx, e.id)
+	if err != nil {
+		return err
+	}
+	var cancelled cancellation
+	if m.SetRRule && e.rrule.Valid {
+		if cancelled, err = s.beforeCancelling(ctx, tx, actor, e.id); err != nil {
+			return err
+		}
 	}
 	sets, args := []string{}, []any{}
 	set := func(col string, v any) { sets, args = append(sets, col+" = ?"), append(args, v) }
@@ -622,6 +661,9 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	if _, err := tx.ExecContext(ctx, `UPDATE events SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
 		return err
 	}
+	if err := s.queueChanged(ctx, tx, actor, e.id, e.masterID, before); err != nil {
+		return err
+	}
 	if calendarID != e.calendarID {
 		if _, err := tx.ExecContext(ctx, `UPDATE events SET calendar_id = ?, version = ? WHERE recurrence_of = ?`, calendarID, v, e.id); err != nil {
 			return err
@@ -632,6 +674,14 @@ func (s *Store) updateEvent(ctx context.Context, tx *sql.Tx, actor string, m Mut
 	}
 	if timing && !e.isOverride {
 		if err := pruneOccurrences(ctx, tx, e.id, t); err != nil {
+			return err
+		}
+	}
+	// Ending a series sooner cancels its last dates; other times are a change, announced above.
+	if after, err := lookOf(ctx, tx, e.id); err != nil {
+		return err
+	} else if after.sameTime(before) {
+		if err := s.queueCancelled(ctx, tx, actor, cancelled, true); err != nil {
 			return err
 		}
 	}
@@ -770,7 +820,16 @@ func (s *Store) deleteEvent(ctx context.Context, tx *sql.Tx, actor, eventID stri
 	if !e.canDelete(actor) {
 		return ErrForbidden
 	}
+	var cancelled cancellation
+	if !e.isOverride { // without its changed occurrence, a series is back to its usual time
+		if cancelled, err = s.beforeCancelling(ctx, tx, actor, e.id); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id = ?`, e.id); err != nil {
+		return err
+	}
+	if err := s.queueCancelled(ctx, tx, actor, cancelled, e.rrule.Valid); err != nil {
 		return err
 	}
 	v, err := nextVersion(ctx, tx)
@@ -795,6 +854,10 @@ func (s *Store) excludeOccurrence(ctx context.Context, tx *sql.Tx, actor string,
 	if err := occursIn(e, m.RecurrenceID); err != nil {
 		return err
 	}
+	cancelled, err := s.beforeCancelling(ctx, tx, actor, e.id)
+	if err != nil {
+		return err
+	}
 	exdates, err := json.Marshal(append(e.exdates, m.RecurrenceID))
 	if err != nil {
 		return err
@@ -808,6 +871,9 @@ func (s *Store) excludeOccurrence(ctx context.Context, tx *sql.Tx, actor string,
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE recurrence_of = ? AND recurrence_id = ?`, e.id, m.RecurrenceID); err != nil {
+		return err
+	}
+	if err := s.queueCancelled(ctx, tx, actor, cancelled, false); err != nil {
 		return err
 	}
 	if err := deleteFeedbackOf(ctx, tx, eventObjectID(e.id, m.RecurrenceID)); err != nil {

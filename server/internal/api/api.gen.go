@@ -841,9 +841,26 @@ type NotificationSettings struct {
 	// Added When someone adds the user, or a child they look after, to an event.
 	Added bool `json:"added"`
 
+	// BirthdayDaysBefore An earlier birthday reminder, this many days before; 0 for none.
+	BirthdayDaysBefore int `json:"birthdayDaysBefore"`
+
+	// Birthdays At `morningAt`, on the birthdays the user may see.
+	Birthdays bool `json:"birthdays"`
+
+	// Changed When someone else changes the time or place of an event the user has an alarm on, or cancels it less than
+	// a week before.
+	Changed bool `json:"changed"`
+
+	// MorningAt "HH:MM" in the user's time zone.
+	MorningAt string `json:"morningAt"`
+
 	// QuietFrom "HH:MM" in the user's time zone; null, like quietTo, for no quiet hours. Alarms ignore them.
 	QuietFrom nullable.Nullable[string] `json:"quietFrom"`
 	QuietTo   nullable.Nullable[string] `json:"quietTo"`
+
+	// Todos When someone assigns a to-do to the user or a child they look after, and at `morningAt` on the day it is
+	// due.
+	Todos bool `json:"todos"`
 }
 
 // Person defines model for Person.
